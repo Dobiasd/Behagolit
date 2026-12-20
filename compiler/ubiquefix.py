@@ -40,7 +40,8 @@ from .errors import TypeCheckException, UbiquefixException, BehagolitError
 from .expressions import Expression, Definition, Constant, CompoundFunction, PrimitiveFunction, Juxtaposition, \
     Parenthesized, Variable, PrimitiveExpression, Call, PartialCall, Section
 from .type_checking import TypeContext, TypeDefinitions, derive_type
-from .type_signatures import TypeSignature, TypeSignatureFunction, TypeSignaturePrimitive, type_variables, type_to_str
+from .type_signatures import TypeSignature, TypeSignatureFunction, TypeSignaturePrimitive, type_variables, \
+    type_to_str, is_effect_variable
 
 
 @dataclass(frozen=True)
@@ -53,8 +54,6 @@ class ScopeEntry:
     effects: FrozenSet[str] = frozenset()
     # Only for the built-in operators, see PRECEDENCE.
     precedence: Optional[int] = None
-    # See PrimitiveFunction.passes_effects.
-    passes_effects: bool = False
 
 
 Scope = Dict[str, ScopeEntry]
@@ -74,8 +73,6 @@ class Typed:
     effects: FrozenSet[str] = frozenset()
     # Set if it is a built-in operator written as a bare name, e.g. `+`, but not `(+)`.
     precedence: Optional[int] = None
-    # See PrimitiveFunction.passes_effects.
-    passes_effects: bool = False
 
     def shown(self) -> str:
         return self.source or describe(self.exp)
@@ -243,8 +240,6 @@ class ExpressionResolver:
         param_type = pending.function_type.params[index]
         if not self.types.fits(arg.type_sig, param_type) and not self.types.widen(param_type, arg.type_sig):
             shown_type = self.types.show(param_type)
-            if pending.function.passes_effects and isinstance(param_type, TypeSignatureFunction):
-                shown_type = self.types.show(replace(param_type, effects=frozenset()))
             raise TypeCheckException(with_note(
                 f"`{describe(pending.function.exp)}` expects {shown_type} as argument {index + 1}, "
                 f"but `{arg.shown()}` is {self.types.show(arg.type_sig)}", arg),
@@ -300,14 +295,8 @@ class ExpressionResolver:
 
     def finish(self, pending: Pending) -> None:
         args = pending.left + pending.right
-        if not pending.function.passes_effects:
-            self.effects |= pending.function_type.effects
-        else:
-            # Its declared type has all effects, for when it's used as a value. A call has only those of its arguments.
-            for arg in args:
-                arg_type = self.types.resolve(arg.type_sig)
-                if isinstance(arg_type, TypeSignatureFunction):
-                    self.effects |= arg_type.effects
+        # Effect variables in it are resolved at the end of the definition, when all arguments are known.
+        self.effects |= pending.function_type.effects
         call = Call(pending.function.exp, [arg.exp for arg in args], position=pending.position)
         self.dispatch(Typed(call, pending.function_type.return_type, " ".join(pending.source)), is_result=True)
 
@@ -336,7 +325,7 @@ def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
         if entry is None:
             raise TypeCheckException(f"Unknown name `{atom.name}`.", position=(atom.position))
         return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name, effects=entry.effects,
-                     precedence=entry.precedence, passes_effects=entry.passes_effects)
+                     precedence=entry.precedence)
     if isinstance(atom, Parenthesized):
         inner = resolve_expression(atom.inner, scope, types)
         sig = types.resolve(inner.type_sig)
@@ -354,6 +343,17 @@ def resolve_expression(exp: Expression, scope: Scope, types: TypeContext) -> Typ
 def definition_type(definition: Definition) -> TypeSignature:
     assert isinstance(definition, (Constant, CompoundFunction, PrimitiveFunction))
     return definition.type_sig
+
+
+def check_effect_variables(definition: Definition, outer: FrozenSet[str]) -> None:
+    """An effect variable stands for the effects of a function passed in, so it has to come from a parameter
+    (or from an enclosing definition)."""
+    variables = {e for e in declared_effects(definition) if is_effect_variable(e)} - outer
+    if isinstance(definition, CompoundFunction):
+        variables -= set().union(*map(type_variables, definition.type_sig.params))
+    if variables:
+        raise TypeCheckException(f"The effect variable `{sorted(variables)[0]}` has to appear in a parameter type, "
+                                 f"because it stands for the effects of a function passed in.")
 
 
 def definition_effects(definition: Definition) -> FrozenSet[str]:
@@ -377,6 +377,7 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
         return definition  # only from the standard library and structs, we have to trust it
     try:
         types.check_exists(definition_type(definition))
+        check_effect_variables(definition, rigid)
         rigid = rigid | type_variables(definition_type(definition))
         inner_scope = dict(scope)
         if isinstance(definition, CompoundFunction):
@@ -399,7 +400,7 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
             raise TypeCheckException(with_note(
                 f"`{name}` should be {types.show(expected)}, but `{resolved.shown()}` "
                 f"is {types.show(resolved.type_sig)}", resolved), position=(resolved.exp.position))
-        undeclared = resolved.effects - declared_effects(definition)
+        undeclared = types.resolve_effects(resolved.effects) - declared_effects(definition)
         if undeclared:
             effects = ", ".join(sorted(undeclared))
             needed = ", ".join(sorted(undeclared | declared_effects(definition)))
@@ -423,12 +424,12 @@ def global_scope(definitions: Dict[str, Definition]) -> Scope:
                                  PRECEDENCE.get(name))
     for name, definition in definitions.items():
         sig = definition_type(definition)
-        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition),
-                                 passes_effects=isinstance(definition, PrimitiveFunction) and definition.passes_effects)
+        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition))
     return scope
 
 
-def runtime_tags(option: TypeSignature, type_definitions: TypeDefinitions) -> Set[str]:
+def runtime_tags(option: TypeSignature, type_definitions: TypeDefinitions,
+                 visiting: FrozenSet[str] = frozenset()) -> Set[str]:
     """What `U.match` looks at to tell options apart at runtime: the struct name or the built-in type."""
     if isinstance(option, TypeSignatureFunction):
         return {"a function"}
@@ -438,14 +439,17 @@ def runtime_tags(option: TypeSignature, type_definitions: TypeDefinitions) -> Se
                                  f"Wrap it in a struct instead.")
     definition = type_definitions.get(option.name)
     if definition is not None and definition.options is not None:
-        return set().union(*(runtime_tags(o, type_definitions) for o in definition.options))
+        if option.name in visiting:
+            raise TypeCheckException(f"The union `{option.name}` contains itself.")
+        return set().union(*(runtime_tags(o, type_definitions, visiting | {option.name})
+                             for o in definition.options))
     return {option.name}
 
 
 def check_options_are_distinguishable(name: str, type_definitions: TypeDefinitions) -> None:
     seen: Set[str] = set()
     for option in type_definitions[name].options or []:
-        tags = runtime_tags(option, type_definitions)
+        tags = runtime_tags(option, type_definitions, frozenset({name}))
         if tags & seen:
             raise TypeCheckException(f"The options of the union `{name}` overlap ({', '.join(sorted(tags & seen))}), "
                                      f"so they could not be told apart at runtime.")

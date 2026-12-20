@@ -58,28 +58,44 @@ for other types), or just a value for options without content, like `None`. Only
 So `xs List.match none mapNode` above is `none` for an empty list, and `mapNode` called with the head and the tail
 otherwise.
 
-`U.match` has the effects of its branches.
+`U.match` has the effects of its branches (see effect variables below).
 
 ## Effects
 
 A definition that has side effects declares them with `!` after its type: `main:None ! Input, Output`. There are
-two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Function types carry their effects, too:
-`forEach` from the prelude takes an `(a -> None ! Output)`. The type checker rejects undeclared effects, and a
-function with an effect can't be passed where a pure function is expected (so `xs map printLine` is an error).
+two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Function types carry their effects, too.
+The type checker rejects undeclared effects, and a function with an effect can't be passed where a pure function is
+expected.
 
-Because evaluation is lazy, the order of effects is explicit: `a then b` evaluates `a`, then `b`.
+An effect is counted where its expression is written, and it happens when its value is first needed. Because
+evaluation is lazy, the order of effects is explicit: `a then b` evaluates `a`, then `b`.
 
 ```
 main:None ! Input, Output = printLine "Your name?" then (readLine |> greet)
     greet:None ! Output name:String = concat "Hello, " name |> printLine
 ```
 
-An argument is evaluated at most once, so `greet` can use `name` several times and the line is read only once.
-An effectful constant (e.g. `line:String ! Input = readLine`) is evaluated each time it is used, though: using
-`line` twice reads two lines. Creating a section or a partial application has no effect; calling it later does.
+Each written occurrence of an effectful expression runs at most once. So an argument is evaluated at most once:
+`greet` can use `name` several times, and the line is read only once. But an effectful constant (e.g.
+`line:String ! Input = readLine`) written twice runs twice: `line then line` reads two lines. Creating a section or a
+partial application has no effect; calling it later does.
 
 `readLines` is the lazy list of all remaining input lines:
 `readLines map strToInt sum |> intToStr |> printLine` prints the sum of the numbers in the input.
+
+### Effect variables
+
+A lowercase name after `!` is an effect variable. It stands for the effects of a function passed in:
+
+```
+forEach:None ! e xs:List[a] _ f:(a -> None ! e) = xs List.match none forEachNode
+    forEachNode:None ! e x:a rest:List[a] = f x then (rest forEach f)
+```
+
+So `xs forEach printLine` has the effect `Output`, and `xs forEach readAndPrint` has whatever `readAndPrint` has.
+`map`, `filter` and `fold` stay pure on purpose: with lazy evaluation, their function is called only when (and if)
+an element is needed, so effects in it would happen in a surprising order, or not at all. `forEach` runs them in
+order.
 
 ## Usage
 

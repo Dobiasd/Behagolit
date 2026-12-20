@@ -51,5 +51,5 @@ joinedWith:String xs:List[String] _ separator:String = xs List.match "" joinNode
     appendWithSeparator:String acc:String _ x:String = concat (concat acc separator) x
 
 # `xs forEach printLine` calls `printLine` for each element, in order.
-forEach:None ! Output xs:List[a] _ f:(a -> None ! Output) = xs List.match none forEachNode
-    forEachNode:None ! Output x:a rest:List[a] = f x then (rest forEach f)
+forEach:None ! e xs:List[a] _ f:(a -> None ! e) = xs List.match none forEachNode
+    forEachNode:None ! e x:a rest:List[a] = f x then (rest forEach f)

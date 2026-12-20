@@ -12,11 +12,11 @@ with that effect is expected (not the other way around).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 from .errors import TypeCheckException
 from .expressions import PrimitiveExpression
-from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, TypeVariable, \
+from .type_signatures import is_flexible_effect, TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, TypeVariable, \
     type_to_str, substitute, BUILT_IN_TYPES, primitive_names
 
 
@@ -36,7 +36,40 @@ class TypeContext:
     def __init__(self, type_definitions: TypeDefinitions) -> None:
         self.type_definitions = {name: TypeDefinition([]) for name in BUILT_IN_TYPES} | type_definitions
         self.bindings: Dict[str, TypeSignature] = {}
+        # Flexible effect variables only grow: each one is bound to the effects passed in so far.
+        self.effect_bindings: Dict[str, FrozenSet[str]] = {}
         self.counter = 0
+
+    def snapshot(self) -> Tuple[Dict[str, TypeSignature], Dict[str, FrozenSet[str]]]:
+        return dict(self.bindings), dict(self.effect_bindings)
+
+    def restore(self, snapshot: Tuple[Dict[str, TypeSignature], Dict[str, FrozenSet[str]]]) -> None:
+        self.bindings, self.effect_bindings = dict(snapshot[0]), dict(snapshot[1])
+
+    def resolve_effects(self, effects: FrozenSet[str], keep_open: bool = False) -> FrozenSet[str]:
+        """Replaces flexible effect variables by what they are bound to. Open ones (which may still grow)
+        are kept only if `keep_open`."""
+        result: Set[str] = set()
+        for effect in effects:
+            if is_flexible_effect(effect):
+                result |= self.resolve_effects(self.effect_bindings.get(effect, frozenset()), keep_open)
+                if keep_open:
+                    result.add(effect)
+            else:
+                result.add(effect)
+        return frozenset(result)
+
+    def fits_effects(self, actual: FrozenSet[str], expected: FrozenSet[str]) -> bool:
+        """`actual` effects are allowed where `expected` ones are, maybe by growing a flexible variable of `expected`."""
+        missing = self.resolve_effects(actual) - self.resolve_effects(expected)
+        if not missing:
+            return True
+        open_variables = sorted(e for e in self.resolve_effects(expected, keep_open=True) if is_flexible_effect(e))
+        if not open_variables:
+            return False
+        variable = open_variables[0]
+        self.effect_bindings[variable] = self.effect_bindings.get(variable, frozenset()) | missing
+        return True
 
     def fresh(self) -> TypeVariable:
         self.counter += 1
@@ -59,7 +92,7 @@ class TypeContext:
             return TypeSignaturePrimitive(sig.name, tuple(map(self.zonk, sig.args)))
         if isinstance(sig, TypeSignatureFunction):
             return TypeSignatureFunction(list(map(self.zonk, sig.params)), self.zonk(sig.return_type),
-                                         sig.left_arity, sig.effects)
+                                         sig.left_arity, self.resolve_effects(sig.effects))
         return sig
 
     def show(self, sig: TypeSignature) -> str:
@@ -84,10 +117,10 @@ class TypeContext:
 
     def fits(self, actual: TypeSignature, expected: TypeSignature) -> bool:
         """Checks (and binds flexible variables), undoing the bindings if it does not fit."""
-        snapshot = dict(self.bindings)
+        snapshot = self.snapshot()
         if self._fits(actual, expected):
             return True
-        self.bindings = snapshot
+        self.restore(snapshot)
         return False
 
     def occurs(self, var: TypeVariable, sig: TypeSignature) -> bool:
@@ -126,9 +159,11 @@ class TypeContext:
             # A union does not fit one of its options. Use `U.match` to find out which option a value is.
             return False
         if isinstance(actual, TypeSignatureFunction) and isinstance(expected, TypeSignatureFunction):
-            return len(actual.params) == len(expected.params) and actual.effects <= expected.effects \
+            # Parameters first: they can bind effect variables that the effects are compared with.
+            return len(actual.params) == len(expected.params) \
                 and all(self._fits(e, a) for a, e in zip(actual.params, expected.params)) \
-                and self._fits(actual.return_type, expected.return_type)
+                and self._fits(actual.return_type, expected.return_type) \
+                and self.fits_effects(actual.effects, expected.effects)
         return False
 
     def join(self, a: TypeSignature, b: TypeSignature) -> Optional[TypeSignature]:
@@ -141,10 +176,10 @@ class TypeContext:
             if definition.options is None:
                 continue
             union = TypeSignaturePrimitive(name, tuple(self.fresh() for _ in definition.params))
-            snapshot = dict(self.bindings)
+            snapshot = self.snapshot()
             if self._fits(a, union) and self._fits(b, union):
                 return union
-            self.bindings = snapshot
+            self.restore(snapshot)
         return None
 
     def widen(self, var: TypeSignature, actual: TypeSignature) -> bool:
@@ -155,10 +190,10 @@ class TypeContext:
             actual = self.resolve(actual)
             if not isinstance(actual, TypeSignatureFunction) or len(actual.params) != len(var.params):
                 return False
-            snapshot = dict(self.bindings)
+            snapshot = self.snapshot()
             if self.widen(var.return_type, actual.return_type) and self.fits(actual, var):
                 return True
-            self.bindings = snapshot
+            self.restore(snapshot)
             return False
         if not (isinstance(var, TypeVariable) and var.flexible):
             return False

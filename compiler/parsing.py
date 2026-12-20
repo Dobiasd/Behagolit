@@ -129,8 +129,10 @@ class Parser:
             self.next()
             effects.append(self.expect(Name, "an effect").value)
         for effect in effects:
-            if effect not in KNOWN_EFFECTS:
-                raise self.error(f"Unknown effect `{effect}`. Known effects: {', '.join(KNOWN_EFFECTS)}.")
+            # Lowercase names are effect variables, like `e` in `forEach:None ! e xs:List[a] _ f:(a -> None ! e)`.
+            if effect not in KNOWN_EFFECTS and not is_type_variable(effect):
+                raise self.error(f"Unknown effect `{effect}`. Known effects: {', '.join(KNOWN_EFFECTS)}, "
+                                 f"or a lowercase effect variable.")
         return frozenset(effects)
 
     def expression(self) -> Expression:
@@ -313,7 +315,9 @@ def union_match(name: str, types: TypeDefinitions) -> Definition:
     assert definition.options is not None
     result = TypeVariable(next(r for r in ["r", "result", "r1", "r2"] if r not in definition.params))
     branch_types: List[TypeSignature] = []
-    all_effects = frozenset(KNOWN_EFFECTS)
+    # The branches may have effects, and so has the match then.
+    taken = set(definition.params) | {result.name}
+    effect_variable = frozenset({next(e for e in ["e", "effects", "e1", "e2"] if e not in taken)})
     kinds: List[str] = []
     for option in definition.options:
         option_definition = types.get(option.name) if isinstance(option, TypeSignaturePrimitive) else None
@@ -323,16 +327,15 @@ def union_match(name: str, types: TypeDefinitions) -> Definition:
         elif isinstance(option, TypeSignaturePrimitive) and option_definition and option_definition.fields:
             mapping = dict(zip(option_definition.params, option.args))
             branch_types.append(TypeSignatureFunction(
-                [substitute(t, mapping) for _, t in option_definition.fields], result, effects=all_effects))
+                [substitute(t, mapping) for _, t in option_definition.fields], result, effects=effect_variable))
             kinds.append("fields")
         else:
-            branch_types.append(TypeSignatureFunction([option], result, effects=all_effects))
+            branch_types.append(TypeSignatureFunction([option], result, effects=effect_variable))
             kinds.append("whole")
     union_type = TypeSignaturePrimitive(name, tuple(TypeVariable(p) for p in definition.params))
-    # The effects are those of the branches, see `PrimitiveFunction.passes_effects`.
-    sig = TypeSignatureFunction([union_type] + branch_types, result, 1, all_effects)
+    sig = TypeSignatureFunction([union_type] + branch_types, result, 1, effect_variable)
     return PrimitiveFunction({}, sig, ["value"] + [f"on{i + 1}" for i in range(len(branch_types))],
-                             union_matcher(name, definition.options, kinds, types), lazy=True, passes_effects=True)
+                             union_matcher(name, definition.options, kinds, types), lazy=True)
 
 
 def parse_type(tokens: List[Token]) -> Tuple[TypeSignature, int]:

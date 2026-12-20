@@ -516,19 +516,51 @@ area:Integer s:Shape _ = s Shape.match circle rect (* 1) 0
         # Only the matching branch is evaluated.
         self.assertEqual(value(1), run_source("", "1 upTo 1 List.match (1 / 0) const"))
 
-    def test_union_match_used_as_a_value_has_all_effects(self) -> None:
+    def test_union_match_used_as_a_value_keeps_its_effect_variable(self) -> None:
         helper = "\n    printHead:None ! Output x:Integer rest:List[Integer] = intToStr x |> printLine"
+        self.assertEqual("1\n", self.run_printing(
+            "main:None ! Output = (List.match) (1 upTo 2) none printHead" + helper))
         self.assertRaises(TypeCheckException, run_source,
-                          "main:None ! Output = (List.match) (1 upTo 2) none printHead" + helper)
+                          "main:None = (List.match) (1 upTo 2) none printHead" + helper)
+        partial = "m:((Integer, List[Integer] -> None ! Output) -> None{effects}) = 1 upTo 2 List.match none\n" \
+                  "main:None ! Output = m printHead" + helper
+        self.assertRaises(TypeCheckException, run_source, partial.format(effects=""))
+        self.assertEqual("1\n", self.run_printing(partial.format(effects=" ! Output")))
+
+    def test_effect_polymorphism(self) -> None:
+        source = "twice:None ! e f:(None -> None ! e) = f none then (f none)\n"
+        # The effect of the function passed in becomes the effect of the call.
+        self.assertEqual("x\nx\n", self.run_printing(
+            source + 'main:None ! Output = twice say\n    say:None ! Output n:None = printLine "x"'))
         self.assertRaises(TypeCheckException, run_source,
-                          "m:((Integer, List[Integer] -> None ! Output) -> None) = 1 upTo 2 List.match none\n"
-                          "main:None = m printHead" + helper)
+                          source + 'main:None = twice say\n    say:None ! Output n:None = printLine "x"')
+        # A pure function can be passed, too.
+        self.assertEqual(value(None), run_source(source + "nothing:None n:None = n", "twice nothing"))
+        # Inside, `e` is just a name: printing directly is not covered by it.
+        self.assertRaises(TypeCheckException, run_source,
+                          'bad:None ! e f:(None -> None ! e) = f none then (printLine "x")')
+        # An effect variable has to come from a parameter.
+        self.assertRaises(TypeCheckException, run_source, "bad:None ! e = none")
+        self.assertRaises(TypeCheckException, run_source, "bad:None ! e n:Integer = none")
+        # Two parameters sharing `e`: the call has the effects of both.
+        both = "both:None ! e f:(None -> None ! e) g:(None -> None ! e) = f none then (g none)\n" \
+               "out:None ! Output n:None = printLine \"x\"\nin:None ! Input n:None = readLine |> ignore\n" \
+               "ignore:None s:String = none\n"
+        self.assertRaises(TypeCheckException, run_source, both + "main:None ! Output = both out in")
+        self.assertEqual("x\n", self.run_with_input(both + "main:None ! Input, Output = both out in", "a\n"))
+
+    def test_for_each_has_the_effects_of_its_function(self) -> None:
+        source = "main:None ! Input, Output = 1 upTo 2 forEach echo\n" \
+                 "    echo:None ! Input, Output n:Integer = readLine |> printLine"
+        self.assertEqual("a\nb\n", self.run_with_input(source, "a\nb\n"))
+        self.assertRaises(TypeCheckException, run_source, source.replace("! Input, Output =", "! Output =", 1))
 
     def test_union_options_must_be_distinguishable_at_runtime(self) -> None:
         for source in ["Maybe[a] := union None | a",
                        "Box[a] := struct v:a\nB := union Box[Integer] | Box[String]",
                        "U := union (Integer -> Integer) | (String -> String)",
-                       "U := union List[Integer] | None"]:
+                       "U := union List[Integer] | None",
+                       "A := union B | None\nB := union A | Integer"]:
             with self.subTest(source=source):
                 self.assertRaises(TypeCheckException, run_source, source, "1")
 

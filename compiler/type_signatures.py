@@ -37,6 +37,7 @@ class TypeSignatureFunction(TypeSignature):
     # so it does not take part in type equality.
     left_arity: int = field(default=0, compare=False)
     # Side effects that happen when the function is called, e.g. {"Output"}.
+    # Lowercase names are effect variables (like type variables), flexible ones start with `?`.
     effects: FrozenSet[str] = frozenset()
 
 
@@ -45,8 +46,17 @@ BUILT_IN_TYPES = ["Integer", "String", "Boolean", "None"]
 KNOWN_EFFECTS = ["Input", "Output"]
 
 
+def is_effect_variable(effect: str) -> bool:
+    return effect[0].islower()
+
+
+def is_flexible_effect(effect: str) -> bool:
+    return effect.startswith("?")
+
+
 def effects_to_str(effects: FrozenSet[str]) -> str:
-    return f" ! {', '.join(sorted(effects))}" if effects else ""
+    shown = sorted(e for e in effects if not is_flexible_effect(e))
+    return f" ! {', '.join(shown)}" if shown else ""
 
 
 def type_to_str(sig: TypeSignature) -> str:
@@ -69,7 +79,8 @@ def type_variables(sig: TypeSignature) -> Set[str]:
     if isinstance(sig, TypeSignaturePrimitive):
         return set().union(*map(type_variables, sig.args))
     if isinstance(sig, TypeSignatureFunction):
-        return set().union(type_variables(sig.return_type), *map(type_variables, sig.params))
+        return set().union(type_variables(sig.return_type), *map(type_variables, sig.params),
+                           {e for e in sig.effects if is_effect_variable(e)})
     return set()
 
 
@@ -81,8 +92,15 @@ def substitute(sig: TypeSignature, mapping: Dict[str, TypeSignature]) -> TypeSig
         return TypeSignaturePrimitive(sig.name, tuple(substitute(a, mapping) for a in sig.args))
     if isinstance(sig, TypeSignatureFunction):
         return TypeSignatureFunction([substitute(p, mapping) for p in sig.params],
-                                     substitute(sig.return_type, mapping), sig.left_arity, sig.effects)
+                                     substitute(sig.return_type, mapping), sig.left_arity,
+                                     frozenset(substitute_effect(e, mapping) for e in sig.effects))
     return sig
+
+
+def substitute_effect(effect: str, mapping: Dict[str, TypeSignature]) -> str:
+    """Effect variables are instantiated together with type variables: `e` becomes the name of the fresh `?N`."""
+    replacement = mapping.get(effect)
+    return replacement.name if isinstance(replacement, TypeVariable) else effect
 
 
 def primitive_names(sig: TypeSignature) -> List[TypeSignaturePrimitive]:
