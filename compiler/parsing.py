@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from functools import partial
 from typing import Dict, List, Tuple, Type, TypeVar
 
+from .built_ins import struct_constructor, struct_accessor
 from .errors import ParseException
 from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunction, PrimitiveFunction, Constant, \
     Definition, Juxtaposition, Parenthesized
@@ -235,20 +235,11 @@ def struct_definitions(name: str, fields: List[StructField]) -> Dict[str, Defini
     field_names = [f.name for f in fields]
     definitions: Dict[str, Definition] = {name: PrimitiveFunction(
         {}, TypeSignatureFunction([f.type_sig for f in fields], struct_type), field_names,
-        partial(create_struct, field_names))}
+        struct_constructor(name, field_names), lazy=True)}
     for f in fields:
         definitions[f"{name}.{f.name}"] = PrimitiveFunction(
-            {}, TypeSignatureFunction([struct_type], f.type_sig), ["the_struct"], partial(get_struct_field, f.name))
+            {}, TypeSignatureFunction([struct_type], f.type_sig), ["the_struct"], struct_accessor(name, f.name))
     return definitions
-
-
-def get_struct_field(field_name: str, struct: PrimitiveExpression) -> PrimitiveExpression:
-    assert isinstance(struct.value, dict)
-    return struct.value[field_name]
-
-
-def create_struct(field_names: List[str], *args: PrimitiveExpression) -> PrimitiveExpression:
-    return PrimitiveExpression(dict(zip(field_names, args)))
 
 
 def parse(tokens: List[Token]) -> Tuple[Dict[str, Definition], TypeAliases]:

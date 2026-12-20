@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from .type_signatures import TypeSignature, TypeSignatureFunction
 
@@ -29,9 +29,12 @@ class CompoundFunction(Definition):
 
 @dataclass(frozen=True)
 class PrimitiveFunction(Definition):
+    """A function implemented in Python. It gets the values of its arguments,
+    or, if it is lazy, their thunks (see interpreting.py)."""
     type_sig: TypeSignatureFunction
     parameters: List[str]
-    impl: Callable[..., PrimitiveExpression]
+    impl: Callable[..., Any]
+    lazy: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,8 @@ class Expression(ABC):
 
 @dataclass(frozen=True)
 class PrimitiveExpression(Expression):
-    value: Union[None, str, bool, float, dict[str, PrimitiveExpression]]
+    """A literal."""
+    value: Union[None, str, bool, int]
 
 
 @dataclass(frozen=True)
@@ -80,29 +84,3 @@ class Section(Expression):
     """An expression with missing left arguments, e.g. `(% 3 == 0)`. They become its parameters."""
     parameters: List[str]
     body: Expression
-
-
-@dataclass(frozen=True)
-class ConstantClosure(Expression):
-    environment: Dict[str, Expression]
-    body: Expression
-
-
-@dataclass(frozen=True)
-class CompoundClosure(Expression):
-    parameters: List[str]
-    environment: Dict[str, Expression]
-    body: Expression
-
-
-@dataclass(frozen=True)
-class PartialClosure(Expression):
-    function: Expression
-    operands: Sequence[Optional[Expression]]
-
-
-@dataclass(frozen=True)
-class PrimitiveClosure(Expression):
-    parameters: List[str]
-    environment: Dict[str, Expression]
-    impl: Callable[..., PrimitiveExpression]

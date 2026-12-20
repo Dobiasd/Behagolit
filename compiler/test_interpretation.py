@@ -25,7 +25,12 @@ sum:Integer xs:IntList _ = ifElse (xs == none) 0 ((IntListElem.head xs) + ((IntL
 """
 
 
-def value(x: Any) -> PrimitiveExpression:
+def value(x: Any) -> Any:
+    """The result of a run, as plain Python data."""
+    return x
+
+
+def lit(x: Any) -> PrimitiveExpression:
     return PrimitiveExpression(x)
 
 
@@ -84,15 +89,15 @@ class TestBehagolit(unittest.TestCase):
 
     def test_parse_plain_expression(self) -> None:
         self.assertEqual(
-            Juxtaposition([Variable("plus"), value(1), value(2)]),
+            Juxtaposition([Variable("plus"), lit(1), lit(2)]),
             parse_expression(lex("plus 1 2")))
 
     def test_parse_parenthesised_expression(self) -> None:
         self.assertEqual(
             (Juxtaposition([
                 Variable("plus"),
-                Parenthesized(Juxtaposition([Variable("minus"), value(3), value(2)])),
-                Parenthesized(Juxtaposition([Variable("multiply"), value(4), value(5)]))])),
+                Parenthesized(Juxtaposition([Variable("minus"), lit(3), lit(2)])),
+                Parenthesized(Juxtaposition([Variable("multiply"), lit(4), lit(5)]))])),
             parse_expression(lex("plus (minus 3 2) (multiply 4 5)")))
 
     def test_parse_definition(self) -> None:
@@ -432,6 +437,30 @@ main:None = x |> concat y |> printLine
         self.assertEqual("line 2: `a` is defined twice.", error("a:Integer = 1\na:Integer = 2"))
         self.assertEqual("line 1: Expected ), but found the end of the line.", error("a:Integer = (1 + 2"))
         self.assertEqual("line 2: Indentation must be a multiple of 4 spaces.", error("a:Integer = 1\n  b:Integer = 2"))
+
+    def test_lexical_scoping(self) -> None:
+        # `f` sees the global `y`, not the parameter `y` of its caller.
+        source = """
+y:Integer = 1
+f:Integer x:Integer = x + y
+g:Integer y:Integer = f 10
+"""
+        self.assertEqual(value(11), run_source(source, "g 5"))
+
+    def test_lazy_evaluation(self) -> None:
+        source = INT_LIST + """
+ones:IntList = IntListElem 1 ones
+take:IntList n:Integer xs:IntList = ifElse (n == 0) none (IntListElem (IntListElem.head xs) (take (n - 1) (IntListElem.tail xs)))
+"""
+        self.assertEqual(value(3), run_source(source, "take 3 ones sum"))
+        # Unused arguments are never evaluated.
+        self.assertEqual(value(1), run_source("first:Integer a:Integer b:Integer = a", "first 1 (1 / 0)"))
+        self.assertEqual(value(False), run_source("", "false and (1 / 0 == 0)"))
+
+    def test_runtime_error_for_wrong_union_option(self) -> None:
+        with self.assertRaises(BehagolitError) as context:
+            run_source(INT_LIST, "IntListElem.head (IntListElem.tail oneTwoThree |> IntListElem.tail |> IntListElem.tail)")
+        self.assertEqual("`IntListElem.head` expects IntListElem, but got none.", str(context.exception))
 
     def test_division_by_zero(self) -> None:
         self.assertRaises(BehagolitError, run_source, "", "1 / 0")

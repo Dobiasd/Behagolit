@@ -1,7 +1,10 @@
-from typing import Dict, Callable, List
+"""The built-in functions, implemented in Python."""
+
+from typing import Callable, Dict, List
 
 from .errors import BehagolitError
-from .expressions import PrimitiveExpression, PrimitiveFunction, Definition
+from .expressions import PrimitiveFunction, Definition
+from .interpreting import Value, Thunk, StructValue, equal
 from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, BuiltInPrimitiveType, TypeSignature, \
     TypeSignatureAny
 
@@ -12,61 +15,46 @@ NONE = TypeSignaturePrimitive(BuiltInPrimitiveType.NONE)
 ANY = TypeSignatureAny()
 
 
-def get_const_int(exp: PrimitiveExpression) -> int:
-    assert isinstance(exp.value, int) and not isinstance(exp.value, bool)
-    return exp.value
+def as_int(value: Value) -> int:
+    assert isinstance(value, int) and not isinstance(value, bool)
+    return value
 
 
-def get_const_str(exp: PrimitiveExpression) -> str:
-    assert isinstance(exp.value, str)
-    return exp.value
+def as_str(value: Value) -> str:
+    assert isinstance(value, str)
+    return value
 
 
-def get_const_bool(exp: PrimitiveExpression) -> bool:
-    assert isinstance(exp.value, bool)
-    return exp.value
+def as_bool(value: Value) -> bool:
+    assert isinstance(value, bool)
+    return value
 
 
-def printline(text: PrimitiveExpression) -> PrimitiveExpression:
-    print(get_const_str(text))
-    return PrimitiveExpression(None)
+def print_line(text: Value) -> Value:
+    print(as_str(text))
+    return None
 
 
-def concat(a: PrimitiveExpression, b: PrimitiveExpression) -> PrimitiveExpression:
-    return PrimitiveExpression(get_const_str(a) + get_const_str(b))
-
-
-def inttostr(number: PrimitiveExpression) -> PrimitiveExpression:
-    return PrimitiveExpression(str(get_const_int(number)))
-
-
-def int_op(op: Callable[[int, int], object]) -> Callable[[PrimitiveExpression, PrimitiveExpression],
-                                                         PrimitiveExpression]:
-    def impl(a: PrimitiveExpression, b: PrimitiveExpression) -> PrimitiveExpression:
+def int_op(op: Callable[[int, int], int | bool]) -> Callable[[Value, Value], Value]:
+    def impl(a: Value, b: Value) -> Value:
         try:
-            result = op(get_const_int(a), get_const_int(b))
+            return op(as_int(a), as_int(b))
         except ZeroDivisionError as e:
             raise BehagolitError("Division by zero.") from e
-        assert isinstance(result, (int, bool))
-        return PrimitiveExpression(result)
 
     return impl
 
 
-def bool_op(op: Callable[[bool, bool], bool]) -> Callable[[PrimitiveExpression, PrimitiveExpression],
-                                                          PrimitiveExpression]:
-    def impl(a: PrimitiveExpression, b: PrimitiveExpression) -> PrimitiveExpression:
-        return PrimitiveExpression(op(get_const_bool(a), get_const_bool(b)))
-
-    return impl
+def if_else(condition: Thunk, then_value: Thunk, else_value: Thunk) -> Value:
+    return then_value.force() if as_bool(condition.force()) else else_value.force()
 
 
-def logical_not(a: PrimitiveExpression) -> PrimitiveExpression:
-    return PrimitiveExpression(not get_const_bool(a))
+def logical_and(a: Thunk, b: Thunk) -> Value:
+    return as_bool(a.force()) and as_bool(b.force())
 
 
-def equal(a: PrimitiveExpression, b: PrimitiveExpression) -> PrimitiveExpression:
-    return PrimitiveExpression(a.value == b.value)
+def logical_or(a: Thunk, b: Thunk) -> Value:
+    return as_bool(a.force()) or as_bool(b.force())
 
 
 def fn(params: List[TypeSignature], ret: TypeSignature, left_arity: int = 0) -> TypeSignatureFunction:
@@ -74,7 +62,7 @@ def fn(params: List[TypeSignature], ret: TypeSignature, left_arity: int = 0) -> 
 
 
 def default_environment() -> Dict[str, Definition]:
-    int_ops: Dict[str, Callable[[int, int], object]] = {
+    int_ops: Dict[str, Callable[[int, int], int | bool]] = {
         "plus": lambda a, b: a + b,
         "minus": lambda a, b: a - b,
         "multiply": lambda a, b: a * b,
@@ -88,14 +76,17 @@ def default_environment() -> Dict[str, Definition]:
     symbols = {"+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo", "<": "less", ">": "greater"}
 
     env: Dict[str, Definition] = {
-        "printLine": PrimitiveFunction({}, fn([STRING], NONE), ["message"], printline),
-        "concat": PrimitiveFunction({}, fn([STRING, STRING], STRING), ["a", "b"], concat),
-        "intToStr": PrimitiveFunction({}, fn([INTEGER], STRING), ["number"], inttostr),
+        "printLine": PrimitiveFunction({}, fn([STRING], NONE), ["message"], print_line),
+        "concat": PrimitiveFunction({}, fn([STRING, STRING], STRING), ["a", "b"],
+                                    lambda a, b: as_str(a) + as_str(b)),
+        "intToStr": PrimitiveFunction({}, fn([INTEGER], STRING), ["number"], lambda n: str(as_int(n))),
         "equal": PrimitiveFunction({}, fn([ANY, ANY], BOOLEAN), ["a", "b"], equal),
         "==": PrimitiveFunction({}, fn([ANY, ANY], BOOLEAN, 1), ["a", "b"], equal),
-        "not": PrimitiveFunction({}, fn([BOOLEAN], BOOLEAN), ["a"], logical_not),
-        "and": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], bool_op(lambda a, b: a and b)),
-        "or": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], bool_op(lambda a, b: a or b)),
+        "not": PrimitiveFunction({}, fn([BOOLEAN], BOOLEAN), ["a"], lambda a: not as_bool(a)),
+        "and": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_and, lazy=True),
+        "or": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_or, lazy=True),
+        "ifElse": PrimitiveFunction({}, fn([BOOLEAN, ANY, ANY], ANY), ["condition", "then", "else"], if_else,
+                                    lazy=True),
     }
     for name, op in int_ops.items():
         ret = BOOLEAN if name in comparisons else INTEGER
@@ -107,10 +98,24 @@ def default_environment() -> Dict[str, Definition]:
 
 
 def built_in_types() -> Dict[str, TypeSignature]:
-    """Types of all built-in names, including the special form ifElse (which the interpreter evaluates lazily)."""
-    types: Dict[str, TypeSignature] = {}
-    for name, definition in default_environment().items():
-        assert isinstance(definition, PrimitiveFunction)
-        types[name] = definition.type_sig
-    types["ifElse"] = fn([BOOLEAN, ANY, ANY], ANY)
-    return types
+    return {name: definition.type_sig for name, definition in default_environment().items()
+            if isinstance(definition, PrimitiveFunction)}
+
+
+def struct_constructor(type_name: str, field_names: List[str]) -> Callable[..., Value]:
+    """Fields are lazy, so structs can describe infinite data."""
+
+    def construct(*args: Thunk) -> Value:
+        return StructValue(type_name, dict(zip(field_names, args)))
+
+    return construct
+
+
+def struct_accessor(type_name: str, field_name: str) -> Callable[[Value], Value]:
+    def access(struct: Value) -> Value:
+        if not isinstance(struct, StructValue):
+            shown = "none" if struct is None else repr(struct)
+            raise BehagolitError(f"`{type_name}.{field_name}` expects {type_name}, but got {shown}.")
+        return struct.fields[field_name].force()
+
+    return access
