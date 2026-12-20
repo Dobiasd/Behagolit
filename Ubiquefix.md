@@ -169,6 +169,13 @@ The `f g` question from the first attempt now has an answer that doesn't depend 
 type error. Even if `g` was declared postfix (`h:(Integer -> Integer) _`), `f g` would pass `g` to `f`, because `f` is
 waiting (rule 1). Passing `f` to the postfix `g` is written `f |> g`.
 
+### Sequencing effects with `then`
+
+`then` is an ordinary infix function (`a then b` evaluates `a`, then `b`), so rule 1 applies to it, too:
+`printLine "a" then printLine "b"` means `(printLine "a" then printLine) "b"`. `then` returns the bare `printLine`
+after printing "a", which then takes `"b"`. The order is still right, but writing `a then (printLine "b")` says
+what is meant.
+
 ### Where types are still used
 
 A bare name's shape comes from its declaration. Values that are not bare names (results of calls, expressions in

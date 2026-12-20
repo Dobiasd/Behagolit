@@ -58,7 +58,7 @@ main:None ! IO = greet "Ada" then (1 upTo 3 map intToStr forEach printLine)
     greet:None ! IO name:String = concat "Hello, " name |> printLine
 ```
 
-An effectful constant (like `greet "Ada"` given a name) is evaluated each time it is used, not once.
+An effectful constant (e.g. `hello:None ! IO = printLine "Hello"`) is evaluated each time it is used, not once.
 Creating a section or a partial application has no effect; calling it later does.
 
 ## Usage

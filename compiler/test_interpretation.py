@@ -390,6 +390,7 @@ strLength:Integer xs:StrList = 0
         expected = {
             "sum_of_squares.bhg": "30\n",
             "fizzbuzz.bhg": "1, 2, Fizz, 4, Buzz, Fizz, 7, 8, Fizz, Buzz, 11, Fizz, 13, 14, FizzBuzz\n",
+            "greeting.bhg": "Hello, Ada\nSquares:\n1\n4\n9\n",
         }
         self.assertEqual(set(expected), {f for f in os.listdir(examples_dir) if f.endswith(".bhg")})
         for file_name, expected_output in expected.items():
@@ -566,6 +567,22 @@ main:None ! IO = 1 upTo 2 forEach printSuccessor
         self.assertRaises(TypeCheckException, run_source, "bad:(String -> None) = printLine")
         source = 'printLater:(String -> None ! IO) = printLine\nmain:None ! IO = "a" |> printLater'
         self.assertEqual("a\n", self.run_printing(source))
+
+    def test_effects_survive_generics_structs_and_parentheses(self) -> None:
+        for source in ['main:None = 1 upTo 3 map intToStr forEach printLine',
+                       'id:a x:a = x\nmain:None = id printLine "x"',
+                       'Box := struct f:(String -> None ! IO)\nmain:None = Box.f (Box printLine) "x"',
+                       'getLogger:(String -> None ! IO) ! IO = printLine "init" then printLine\n'
+                       'main:(String -> None ! IO) = (getLogger)']:
+            with self.subTest(source=source):
+                self.assertRaises(TypeCheckException, run_source, source)
+
+    def test_then_without_parentheses(self) -> None:
+        # `then` takes the bare `printLine` (rule 1) and returns it after printing "a". Then it takes "b".
+        source = 'main:None ! IO = printLine "a" then printLine "b"'
+        self.assertEqual('[[then [printLine "a"] printLine] "b"]',
+                         resolved(source, 'printLine "a" then printLine "b"'))
+        self.assertEqual("a\nb\n", self.run_printing(source))
 
     def test_then(self) -> None:
         source = """

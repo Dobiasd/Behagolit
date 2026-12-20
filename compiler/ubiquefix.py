@@ -276,7 +276,7 @@ def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
         inner = resolve_expression(atom.inner, scope, types)
         sig = types.resolve(inner.type_sig)
         if isinstance(atom.inner, Variable) and isinstance(sig, TypeSignatureFunction):
-            return Typed(inner.exp, replace(sig, left_arity=0), describe(atom))
+            return Typed(inner.exp, replace(sig, left_arity=0), describe(atom), effects=inner.effects)
         return replace(inner, source=describe(atom))
     raise UbiquefixException(f"Unexpected atom: {atom}")
 
