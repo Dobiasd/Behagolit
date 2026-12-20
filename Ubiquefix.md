@@ -200,6 +200,14 @@ applied further).
 - Forth, Factor, Joy: postfix-only; the reader needs to know the arity of every word to see the structure.
   Behagolit needs the shape of every name, which is visible at its definition.
 
+### Decisions
+
+- A function value as the left argument of an operator needs `|>` (`inc |> fwdCompose twice`). Passing functions
+  to the right (`map`, `filter`, `fold`) is much more common, and rule 1 keeps that free of parentheses.
+- Sections don't need parentheses. That keeps one rule instead of two and allows point-free definitions like
+  `sumOfSquares:(IntList _ -> Integer) = map square sum`. A forgotten left argument still fails type checking,
+  and the error says why the expression became a function.
+
 ### Is it good?
 
 Still unknown. The pipeline style reads nicely, and the rules are small. (The first attempt was discussed
@@ -208,6 +216,4 @@ which led to this second attempt.) Open questions:
 
 - Is "no operator precedence" (`1 + 2 * 3` is `9`) acceptable, or should mixing operators without parentheses be
   rejected?
-- Passing a function to an operator on its left needs `|>` (`inc |> fwdCompose twice`). Is that rare enough?
-- A section is any expression starting with an operator. Should it require parentheses?
 - How does it interact with generics and type inference? (Not implemented yet.)

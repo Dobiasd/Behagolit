@@ -1,7 +1,6 @@
 from functools import partial
 from typing import Dict, List, Optional
 
-from .built_ins import default_environment
 from .expressions import PrimitiveClosure, Expression, Call, PrimitiveExpression, Variable, CompoundClosure, \
     CompoundFunction, PrimitiveFunction, Constant, Definition, ConstantClosure, PartialCall, PartialClosure, \
     Juxtaposition, Parenthesized, Section
@@ -73,11 +72,3 @@ def strip_definition_type(d: Definition) -> Expression:
 
 def definitions_to_expressions(definitions: Dict[str, Definition]) -> Dict[str, Expression]:
     return dict(zip(definitions, map(strip_definition_type, definitions.values())))
-
-
-def interpret(definitions: Dict[str, Definition]) -> Expression:
-    """Evaluates `main` of already type-checked (resolved) definitions."""
-    main = definitions["main"]
-    assert isinstance(main, Constant)
-    env = definitions_to_expressions(default_environment() | definitions)
-    return evaluate(env, Variable("main"))

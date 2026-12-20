@@ -1,284 +1,270 @@
+"""Turns tokens into definitions.
+
+Expressions are only split into atoms here (see `Juxtaposition`). Which atom is applied to which is decided later,
+by the ubiquefix resolution, because it depends on the shapes of the names.
+"""
+
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import partial
-from typing import List, Dict, Tuple, Set
+from typing import Dict, List, Tuple, Type, TypeVar
 
+from .errors import ParseException
 from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunction, PrimitiveFunction, Constant, \
     Definition, Juxtaposition, Parenthesized
-from .lexing import Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, LeftParenthesis, \
-    RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, ScopeClose, Hole
+from .lexing import Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, \
+    LeftParenthesis, RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, \
+    ScopeClose, Hole
+from .type_checking import TypeAliases
 from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, BuiltInPrimitiveType, \
     CustomPrimitiveType
 
+T = TypeVar("T", bound=Token)
+
 
 @dataclass(frozen=True)
-class StructField(TypeSignature):
+class StructField:
     name: str
     type_sig: TypeSignature
 
 
-@dataclass(frozen=True)
-class Struct(TypeSignature):
-    fields: List[StructField]
+def primitive_type(name: str) -> TypeSignaturePrimitive:
+    if name in ["Integer", "String", "Boolean", "None"]:
+        return TypeSignaturePrimitive(BuiltInPrimitiveType[name.upper()])
+    return TypeSignaturePrimitive(CustomPrimitiveType(name))
 
 
-@dataclass(frozen=True)
-class SumType(TypeSignature):
-    options: List[TypeSignature]
+class Parser:
+    def __init__(self, tokens: List[Token]) -> None:
+        self.tokens = tokens
+        self.pos = 0
 
+    # --- token helpers
 
-def is_primitive_type_name(name: str) -> bool:
-    return name in ["Integer", "String", "Boolean", "None"]
+    def peek(self, offset: int = 0) -> Token | None:
+        idx = self.pos + offset
+        return self.tokens[idx] if idx < len(self.tokens) else None
 
+    def at(self, *token_types: Type[Token]) -> bool:
+        return isinstance(self.peek(), token_types)
 
-def primitive_type_signature_from_name(name: str) -> TypeSignaturePrimitive:
-    return TypeSignaturePrimitive(
-        BuiltInPrimitiveType[name.upper()] if is_primitive_type_name(name) else CustomPrimitiveType(name))
+    def line(self) -> int | None:
+        token = self.peek() or (self.tokens[-1] if self.tokens else None)
+        return token.line if token else None
 
+    def error(self, message: str) -> ParseException:
+        return ParseException(message, self.line())
 
-class ParseException(Exception):
-    pass
+    def next(self) -> Token:
+        token = self.peek()
+        if token is None:
+            raise self.error("Unexpected end of input.")
+        self.pos += 1
+        return token
 
+    def expect(self, token_type: Type[T], what: str) -> T:
+        token = self.peek()
+        if not isinstance(token, token_type):
+            found = "the end of input" if token is None else describe_token(token)
+            raise self.error(f"Expected {what}, but found {found}.")
+        self.pos += 1
+        return token
 
-def parse_type(tokens: List[Token]) -> Tuple[TypeSignature, int]:
-    """Parses `Integer` or a function type like `(Integer, Boolean -> String)`.
-    Commas between parameter types are optional. A `_` marks the position of the function
-    among its parameters, e.g., `(Integer _ Integer -> Integer)` for an infix function."""
-    idx = 0
-    curr = tokens[idx]
-    idx += 1
-    if isinstance(curr, Name):
-        return primitive_type_signature_from_name(curr.value), idx
-    if isinstance(curr, LeftParenthesis):
-        param_types: List[TypeSignature] = []
-        left_arity = 0
-        has_hole = False
-        while not isinstance(tokens[idx], Arrow):
-            if isinstance(tokens[idx], Comma):
-                idx += 1
-                continue
-            if isinstance(tokens[idx], Hole):
-                if has_hole:
-                    raise ParseException("Only one _ allowed in a function type.")
-                has_hole = True
-                left_arity = len(param_types)
-                idx += 1
-                continue
-            new_type, progress = parse_type(tokens[idx:])
-            param_types.append(new_type)
-            idx += progress
-        if len(param_types) == 0:
-            raise ParseException("A function type needs at least one parameter.")
-        idx += 1
-        return_type, progress = parse_type(tokens[idx:])
-        idx += progress
-        if not isinstance(tokens[idx], RightParenthesis):
-            raise ParseException("Expected ) at the end of a function type.")
-        idx += 1
-        return TypeSignatureFunction(param_types, return_type, left_arity), idx
-    raise ParseException(f"Unexpected token in type: {curr}")
+    def skip_semicolons(self) -> None:
+        while self.at(Semicolon):
+            self.pos += 1
 
+    # --- grammar
 
-def parse_expression(tokens: List[Token]) -> Tuple[Expression, int]:
-    """Parses a sequence of atoms. Which atom is applied to which is decided later,
-    by the ubiquefix resolution, because it depends on the shapes of the names."""
-    idx = 0
-    parts: List[Expression] = []
-    while idx < len(tokens) and not isinstance(tokens[idx], (RightParenthesis, Semicolon)):
-        curr = tokens[idx]
-        idx += 1
-        if isinstance(curr, (StringConstant, IntegerConstant, BoolConstant)):
-            parts.append(PrimitiveExpression(curr.value))
-        elif isinstance(curr, NoneConstant):
-            parts.append(PrimitiveExpression(None))
-        elif isinstance(curr, LeftParenthesis):
-            exp, progress = parse_expression(tokens[idx:])
-            idx += progress
-            if idx >= len(tokens) or not isinstance(tokens[idx], RightParenthesis):
-                raise ParseException("Missing closing parenthesis.")
-            idx += 1
-            parts.append(Parenthesized(exp))
-        elif isinstance(curr, Name):
-            parts.append(Variable(curr.value))
-        else:
-            raise ParseException(f"Unexpected token in expression: {curr}")
-    if len(parts) == 0:
-        raise ParseException("Empty expression.")
-    if len(parts) == 1:
-        return parts[0], idx
-    return Juxtaposition(parts), idx
-
-
-def parse_typed_name(tokens: List[Token]) -> Tuple[str, TypeSignature, int]:
-    idx = 0
-    curr = tokens[idx]
-    assert isinstance(curr, Name)
-    def_name = curr.value
-    idx += 1
-    assert isinstance(tokens[idx], Colon)
-    idx += 1
-    def_type, progress = parse_type(tokens[idx:])
-    idx += progress
-    return def_name, def_type, idx
-
-
-def parse_definition(tokens: List[Token]) -> Tuple[str, Definition, int]:
-    idx = 0
-    def_name, def_type, progress = parse_typed_name(tokens[idx:])
-    idx += progress
-    params: List[str] = []
-    param_types: List[TypeSignature] = []
-    left_arity = 0
-    has_hole = False
-    while not isinstance(tokens[idx], Assignment):
-        if isinstance(tokens[idx], Hole):
-            if has_hole:
-                raise ParseException(f"Only one _ allowed in the definition of {def_name}.")
-            has_hole = True
-            left_arity = len(params)
-            idx += 1
-            continue
-        param_name, param_type, progress = parse_typed_name(tokens[idx:])
-        params.append(param_name)
-        param_types.append(param_type)
-        idx += progress
-    assert isinstance(tokens[idx], Assignment)
-    idx += 1
-    expression, progress = parse_expression(tokens[idx:])
-    idx += progress
-
-    sub_definitions: Dict[str, Definition] = {}
-    if idx < len(tokens) - 1 and isinstance(tokens[idx], Semicolon) and isinstance(tokens[idx + 1], ScopeOpen):
-        idx += 2
-        while not isinstance(tokens[idx], ScopeClose):
-            if isinstance(tokens[idx], Semicolon):
-                idx += 1
-                continue
-            sub_def_name, sub_definition, progress = parse_definition(tokens[idx:])
-            sub_definitions[sub_def_name] = sub_definition
-            idx += progress
-            while idx < len(tokens) and isinstance(tokens[idx], Semicolon):
-                idx += 1
-        assert isinstance(tokens[idx], ScopeClose)
-        idx += 1
-
-    if len(params) == 0:
-        if has_hole:
-            raise ParseException(f"{def_name} has a _ but no parameters.")
-        return def_name, Constant(sub_definitions, expression, def_type), idx
-    else:
-        return def_name, CompoundFunction(sub_definitions, TypeSignatureFunction(param_types, def_type, left_arity),
-                                          params, expression), idx
-
-
-def parse_struct_definition(tokens: List[Token]) -> Tuple[str, Struct, int]:
-    idx = 0
-    curr = tokens[idx]
-    assert isinstance(curr, Name)
-    struct_name = curr.value
-    idx += 1
-    assert tokens[idx] == ColonEqual()
-    idx += 1
-    assert tokens[idx] == Name("struct")
-    idx += 1
-    fields: List[StructField] = []
-    while idx < len(tokens) and not isinstance(tokens[idx], Semicolon):
-        field_name, field_type, progress = parse_typed_name(tokens[idx:])
-        idx += progress
-        fields.append(StructField(field_name, field_type))
-    return struct_name, Struct(fields), idx
-
-
-def parse_union_definition(tokens: List[Token]) -> Tuple[str, SumType, int]:
-    idx = 0
-    curr = tokens[idx]
-    assert isinstance(curr, Name)
-    union_name = curr.value
-    idx += 1
-    assert tokens[idx] == ColonEqual()
-    idx += 1
-    assert tokens[idx] == Name("union")
-    idx += 1
-    options: List[TypeSignature] = []
-    while idx < len(tokens) and not isinstance(tokens[idx], Semicolon):
-        if len(options) > 0:
-            assert isinstance(tokens[idx], VerticalBar)
-            idx += 1
-        option = tokens[idx]
-        assert isinstance(option, Name)
-        idx += 1
-        options.append(primitive_type_signature_from_name(option.value))
-    return union_name, SumType(options), idx
-
-
-def with_sub_definitions(definition: Definition, sub_definitions: Dict[str, Definition]) -> Definition:
-    if isinstance(definition, Constant):
-        return Constant(sub_definitions, definition.expression, definition.type_sig)
-    if isinstance(definition, CompoundFunction):
-        return CompoundFunction(sub_definitions, definition.type_sig, definition.parameters, definition.body)
-    assert False
-
-
-def parse(tokens: List[Token]) -> Tuple[
-    Dict[str, Definition], Dict[TypeSignaturePrimitive, Set[TypeSignaturePrimitive]]]:
-    definitions: Dict[str, Definition] = {}
-    structs: Dict[str, Struct] = {}
-    unions: Dict[str, SumType] = {}
-
-    idx = 0
-    while isinstance(tokens[idx], Semicolon):
-        idx += 1
-
-    while idx < len(tokens):
-        if tokens[idx + 1] == ColonEqual():
-            if tokens[idx + 2] == Name("union"):
-                union_name, union, progress = parse_union_definition(tokens[idx:])
-                idx += progress
-                unions[union_name] = union
-            elif tokens[idx + 2] == Name("struct"):
-                struct_name, struct, progress = parse_struct_definition(tokens[idx:])
-                idx += progress
-                structs[struct_name] = struct
+    def type_sig(self) -> TypeSignature:
+        """`Integer`, or a function type like `(Integer, Boolean -> String)`.
+        Commas between parameter types are optional. A `_` marks the position of the function
+        among its parameters, e.g., `(Integer _ Integer -> Integer)` for an infix function."""
+        if self.at(Name):
+            return primitive_type(self.expect(Name, "a type").value)
+        self.expect(LeftParenthesis, "a type")
+        params: List[TypeSignature] = []
+        left_arity = None
+        while not self.at(Arrow):
+            if self.at(Comma):
+                self.next()
+            elif self.at(Hole):
+                if left_arity is not None:
+                    raise self.error("Only one _ is allowed in a function type.")
+                self.next()
+                left_arity = len(params)
             else:
-                assert False
-        else:
-            def_name, definition, progress = parse_definition(tokens[idx:])
-            idx += progress
-            definitions[def_name] = definition
-        while idx < len(tokens) and isinstance(tokens[idx], Semicolon):
-            idx += 1
-    for name, struct in structs.items():
-        field_names = list(map(lambda f: f.name, struct.fields))
-        field_types = list(map(lambda f: f.type_sig, struct.fields))
-        definitions[name] = PrimitiveFunction(
-            {},
-            TypeSignatureFunction(field_types,
-                                  primitive_type_signature_from_name(name)),
-            field_names, partial(create_struct, field_names))
-        for field in struct.fields:
-            definitions[name + "." + field.name] = PrimitiveFunction(
-                {},
-                TypeSignatureFunction(
-                    [primitive_type_signature_from_name(name)],
-                    field.type_sig),
-                ["the_struct"],
-                partial(get_struct_field, field.name))
-    type_aliases: Dict[TypeSignaturePrimitive, Set[TypeSignaturePrimitive]] = defaultdict(set)
-    for name, union in unions.items():
-        for option in union.options:
-            assert isinstance(option, TypeSignaturePrimitive)
-            type_aliases[TypeSignaturePrimitive(CustomPrimitiveType(name))].add(option)
-    return definitions, type_aliases
+                params.append(self.type_sig())
+        if not params:
+            raise self.error("A function type needs at least one parameter.")
+        self.expect(Arrow, "->")
+        return_type = self.type_sig()
+        self.expect(RightParenthesis, ") at the end of the function type")
+        return TypeSignatureFunction(params, return_type, left_arity or 0)
+
+    def expression(self) -> Expression:
+        """A sequence of atoms until the end of the line or a closing parenthesis."""
+        atoms: List[Expression] = []
+        while not self.at(RightParenthesis, Semicolon) and self.peek() is not None:
+            token = self.next()
+            if isinstance(token, (StringConstant, IntegerConstant, BoolConstant)):
+                atoms.append(PrimitiveExpression(token.value))
+            elif isinstance(token, NoneConstant):
+                atoms.append(PrimitiveExpression(None))
+            elif isinstance(token, Name):
+                atoms.append(Variable(token.value))
+            elif isinstance(token, LeftParenthesis):
+                atoms.append(Parenthesized(self.expression()))
+                self.expect(RightParenthesis, ")")
+            else:
+                self.pos -= 1
+                raise self.error(f"Unexpected {describe_token(token)} in expression.")
+        if not atoms:
+            raise self.error("Expected an expression.")
+        return atoms[0] if len(atoms) == 1 else Juxtaposition(atoms)
+
+    def typed_name(self) -> Tuple[str, TypeSignature]:
+        name = self.expect(Name, "a name").value
+        self.expect(Colon, f": and the type of `{name}`")
+        return name, self.type_sig()
+
+    def definition(self) -> Tuple[str, Definition]:
+        """`name:Type param:Type ... = expression`, followed by indented sub-definitions."""
+        line = self.line() or 0
+        name, return_type = self.typed_name()
+        params: List[str] = []
+        param_types: List[TypeSignature] = []
+        left_arity = None
+        while not self.at(Assignment):
+            if self.at(Hole):
+                if left_arity is not None:
+                    raise self.error(f"Only one _ is allowed in the definition of `{name}`.")
+                self.next()
+                left_arity = len(params)
+            else:
+                param_name, param_type = self.typed_name()
+                params.append(param_name)
+                param_types.append(param_type)
+        self.expect(Assignment, "=")
+        body = self.expression()
+        sub_definitions = self.sub_definitions()
+        if not params:
+            if left_arity is not None:
+                raise ParseException("A _ needs parameters.", line, name)
+            return name, Constant(sub_definitions, body, return_type, line=line)
+        sig = TypeSignatureFunction(param_types, return_type, left_arity or 0)
+        return name, CompoundFunction(sub_definitions, sig, params, body, line=line)
+
+    def sub_definitions(self) -> Dict[str, Definition]:
+        if not (self.at(Semicolon) and isinstance(self.peek(1), ScopeOpen)):
+            return {}
+        self.pos += 2
+        definitions: Dict[str, Definition] = {}
+        self.skip_semicolons()
+        while not self.at(ScopeClose):
+            add_unique(definitions, *self.definition())
+            self.skip_semicolons()
+        self.expect(ScopeClose, "the end of the indented block")
+        return definitions
+
+    def struct(self) -> List[StructField]:
+        """The part after `Name := struct`."""
+        fields: List[StructField] = []
+        while not self.at(Semicolon):
+            fields.append(StructField(*self.typed_name()))
+        return fields
+
+    def union(self) -> List[TypeSignaturePrimitive]:
+        """The part after `Name := union`."""
+        options = [primitive_type(self.expect(Name, "a type").value)]
+        while self.at(VerticalBar):
+            self.next()
+            options.append(primitive_type(self.expect(Name, "a type").value))
+        return options
+
+    def program(self) -> Tuple[Dict[str, Definition], TypeAliases]:
+        definitions: Dict[str, Definition] = {}
+        type_aliases: TypeAliases = defaultdict(set)
+        self.skip_semicolons()
+        while self.peek() is not None:
+            if self.at(ScopeOpen):
+                raise self.error("Unexpected indentation.")
+            if isinstance(self.peek(1), ColonEqual):
+                line = self.line()
+                name = self.expect(Name, "a type name").value
+                self.next()
+                kind = self.expect(Name, "struct or union").value
+                if kind == "struct":
+                    for definition_name, definition in struct_definitions(name, self.struct()).items():
+                        add_unique(definitions, definition_name, definition, line)
+                elif kind == "union":
+                    type_aliases[primitive_type(name)] = set(self.union())
+                else:
+                    raise ParseException(f"Expected struct or union, but found `{kind}`.", line)
+            else:
+                add_unique(definitions, *self.definition())
+            self.skip_semicolons()
+        return definitions, type_aliases
+
+
+def describe_token(token: Token) -> str:
+    if isinstance(token, Name):
+        return f"`{token.value}`"
+    if isinstance(token, (IntegerConstant, BoolConstant)):
+        return f"`{str(token.value).lower()}`"
+    if isinstance(token, StringConstant):
+        return f'"{token.value}"'
+    names = {Semicolon: "the end of the line", ScopeOpen: "an indentation", ScopeClose: "the end of a block",
+             LeftParenthesis: "`(`", RightParenthesis: "`)`", Comma: "`,`", Colon: "`:`", Assignment: "`=`",
+             ColonEqual: "`:=`", Arrow: "`->`", VerticalBar: "`|`", Hole: "`_`", NoneConstant: "`none`"}
+    return names.get(type(token), type(token).__name__)
+
+
+def add_unique(definitions: Dict[str, Definition], name: str, definition: Definition,
+               line: int | None = None) -> None:
+    if name in definitions:
+        raise ParseException(f"`{name}` is defined twice.", line or definition.line or None)
+    definitions[name] = definition
+
+
+def struct_definitions(name: str, fields: List[StructField]) -> Dict[str, Definition]:
+    """A struct `Foo` provides the constructor `Foo` and an accessor `Foo.field` for each field."""
+    struct_type = primitive_type(name)
+    field_names = [f.name for f in fields]
+    definitions: Dict[str, Definition] = {name: PrimitiveFunction(
+        {}, TypeSignatureFunction([f.type_sig for f in fields], struct_type), field_names,
+        partial(create_struct, field_names))}
+    for f in fields:
+        definitions[f"{name}.{f.name}"] = PrimitiveFunction(
+            {}, TypeSignatureFunction([struct_type], f.type_sig), ["the_struct"], partial(get_struct_field, f.name))
+    return definitions
 
 
 def get_struct_field(field_name: str, struct: PrimitiveExpression) -> PrimitiveExpression:
     assert isinstance(struct.value, dict)
-    ret = struct.value[field_name]
-    assert isinstance(ret, PrimitiveExpression)
-    return ret
+    return struct.value[field_name]
 
 
 def create_struct(field_names: List[str], *args: PrimitiveExpression) -> PrimitiveExpression:
-    return PrimitiveExpression(dict(zip(field_names, list(args))))
+    return PrimitiveExpression(dict(zip(field_names, args)))
+
+
+def parse(tokens: List[Token]) -> Tuple[Dict[str, Definition], TypeAliases]:
+    """Parses a whole program into definitions and type aliases (unions)."""
+    return Parser(tokens).program()
+
+
+def parse_type(tokens: List[Token]) -> Tuple[TypeSignature, int]:
+    parser = Parser(tokens)
+    return parser.type_sig(), parser.pos
+
+
+def parse_expression(tokens: List[Token]) -> Expression:
+    parser = Parser(tokens)
+    expression = parser.expression()
+    parser.skip_semicolons()
+    if parser.peek() is not None:
+        raise parser.error(f"Unexpected {describe_token(parser.tokens[parser.pos])}.")
+    return expression

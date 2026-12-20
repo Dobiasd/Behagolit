@@ -1,5 +1,6 @@
 from typing import Dict, Callable, List
 
+from .errors import BehagolitError
 from .expressions import PrimitiveExpression, PrimitiveFunction, Definition
 from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, BuiltInPrimitiveType, TypeSignature, \
     TypeSignatureAny
@@ -42,7 +43,10 @@ def inttostr(number: PrimitiveExpression) -> PrimitiveExpression:
 def int_op(op: Callable[[int, int], object]) -> Callable[[PrimitiveExpression, PrimitiveExpression],
                                                          PrimitiveExpression]:
     def impl(a: PrimitiveExpression, b: PrimitiveExpression) -> PrimitiveExpression:
-        result = op(get_const_int(a), get_const_int(b))
+        try:
+            result = op(get_const_int(a), get_const_int(b))
+        except ZeroDivisionError as e:
+            raise BehagolitError("Division by zero.") from e
         assert isinstance(result, (int, bool))
         return PrimitiveExpression(result)
 

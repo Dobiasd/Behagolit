@@ -1,40 +1,27 @@
-from abc import ABC
-from dataclasses import dataclass
-from typing import List
+"""Turns source code into tokens.
+
+The layout (off-side rule) is handled here, too: every non-blank line ends with a `Semicolon`,
+and indenting by 4 spaces opens a scope (`ScopeOpen`), dedenting closes it (`ScopeClose`).
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List
+
+from .errors import ParseException
+
+INDENTATION = 4
 
 
 @dataclass(frozen=True)
-class Token(ABC):
-    pass
+class Token:
+    # The source line, only for error messages. It does not take part in comparisons.
+    line: int = field(default=0, compare=False, repr=False, kw_only=True)
 
 
 @dataclass(frozen=True)
 class Name(Token):
     value: str
-
-
-@dataclass(frozen=True)
-class LeftParenthesis(Token):
-    pass
-
-
-@dataclass(frozen=True)
-class Comma(Token):
-    pass
-
-
-class RightParenthesis(Token):
-    pass
-
-
-@dataclass(frozen=True)
-class BoolConstant(Token):
-    value: bool
-
-
-@dataclass(frozen=True)
-class NoneConstant(Token):
-    pass
 
 
 @dataclass(frozen=True)
@@ -48,8 +35,63 @@ class IntegerConstant(Token):
 
 
 @dataclass(frozen=True)
+class BoolConstant(Token):
+    value: bool
+
+
+@dataclass(frozen=True)
+class NoneConstant(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class LeftParenthesis(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class RightParenthesis(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class Comma(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class Colon(Token):
+    pass
+
+
+@dataclass(frozen=True)
 class Assignment(Token):
     pass
+
+
+@dataclass(frozen=True)
+class ColonEqual(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class Arrow(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class VerticalBar(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class Hole(Token):
+    """A lone `_`, marking the position of the function name among its parameters."""
+
+
+@dataclass(frozen=True)
+class Semicolon(Token):
+    """End of a line."""
 
 
 @dataclass(frozen=True)
@@ -62,150 +104,73 @@ class ScopeClose(Token):
     pass
 
 
-@dataclass(frozen=True)
-class VerticalBar(Token):
-    pass
+TOKEN_PATTERN = re.compile(r"""
+    (?P<space>\s+)
+  | (?P<comment>\#.*)
+  | (?P<string>"(?:[^"\\]|\\.)*")
+  | (?P<integer>\d+)
+  | (?P<word>[A-Za-z_][A-Za-z0-9_.]*)
+  | (?P<symbol>\|>|->|:=|==|[-+*/%<>(),:=|])
+""", re.VERBOSE)
+
+SYMBOLS: Dict[str, Callable[..., Token]] = {
+    "(": LeftParenthesis, ")": RightParenthesis, ",": Comma, ":": Colon, "=": Assignment, ":=": ColonEqual,
+    "->": Arrow, "|": VerticalBar,
+}
+
+WORDS: Dict[str, Callable[[int], Token]] = {
+    "true": lambda line: BoolConstant(True, line=line),
+    "false": lambda line: BoolConstant(False, line=line),
+    "none": lambda line: NoneConstant(line=line),
+    "_": lambda line: Hole(line=line),
+}
 
 
-@dataclass(frozen=True)
-class Hole(Token):
-    """A lone `_`, marking the position of the function name among its parameters."""
-    pass
-
-
-@dataclass(frozen=True)
-class Semicolon(Token):
-    pass
-
-
-@dataclass(frozen=True)
-class Colon(Token):
-    pass
-
-
-@dataclass(frozen=True)
-class Arrow(Token):
-    pass
-
-
-@dataclass(frozen=True)
-class ColonEqual(Token):
-    pass
-
-
-def lex(augmented_source_orig: str) -> List[Token]:
-    augmented_source: List[str] = [*augmented_source_orig]
+def lex_line(text: str, line: int) -> List[Token]:
     tokens: List[Token] = []
+    pos = 0
+    while pos < len(text):
+        match = TOKEN_PATTERN.match(text, pos)
+        if match is None:
+            raise ParseException(f"Unexpected character: {text[pos]}", line)
+        pos = match.end()
+        kind, lexeme = match.lastgroup, match.group()
+        if kind == "string":
+            tokens.append(StringConstant(lexeme[1:-1].encode().decode("unicode_escape"), line=line))
+        elif kind == "integer":
+            tokens.append(IntegerConstant(int(lexeme), line=line))
+        elif kind == "word":
+            make_word = WORDS.get(lexeme)
+            tokens.append(Name(lexeme, line=line) if make_word is None else make_word(line))
+        elif kind == "symbol":
+            symbol_type = SYMBOLS.get(lexeme)
+            tokens.append(Name(lexeme, line=line) if symbol_type is None else symbol_type(line=line))
+    return tokens
 
-    def done() -> bool:
-        return len(augmented_source) == 0
 
-    def current() -> str:
-        return augmented_source[0]
+def indentation_level(text: str, line: int) -> int:
+    if "\t" in text:
+        raise ParseException("No tabs allowed.", line)
+    spaces = len(text) - len(text.lstrip(" "))
+    if spaces % INDENTATION != 0:
+        raise ParseException(f"Indentation must be a multiple of {INDENTATION} spaces.", line)
+    return spaces // INDENTATION
 
-    def progress() -> str:
-        return augmented_source.pop(0)
 
-    while not done():
-        if current() == " ":
-            progress()
-            continue
-        if current() == ",":
-            tokens.append(Comma())
-            progress()
-            continue
-        if current() == "(":
-            tokens.append(LeftParenthesis())
-            progress()
-            continue
-        if current() == ":":
-            progress()
-            if current() == "=":
-                progress()
-                tokens.append(ColonEqual())
-                continue
-            tokens.append(Colon())
-            continue
-        if current() == "-":
-            progress()
-            if current() == ">":
-                progress()
-                tokens.append(Arrow())
-                continue
-            tokens.append(Name("-"))
-            continue
-        if current() == ")":
-            tokens.append(RightParenthesis())
-            progress()
-            continue
-        if current() == ";":
-            tokens.append(Semicolon())
-            progress()
-            continue
-        if current() == "{":
-            tokens.append(ScopeOpen())
-            progress()
-            continue
-        if current() == "}":
-            tokens.append(ScopeClose())
-            progress()
-            continue
-        if current() == "|":
-            progress()
-            if not done() and current() == ">":
-                progress()
-                tokens.append(Name("|>"))
-                continue
-            tokens.append(VerticalBar())
-            continue
-        if current() in ["+", "*", "/", "%", "<", ">"]:
-            tokens.append(Name(current()))
-            progress()
-            continue
-        if current().isalpha() or current() == "_":
-            acc = ""
-            while not done() and (current().isalnum() or current() == "." or current() == "_"):
-                acc = acc + current()
-                progress()
-            if acc in ["true", "false"]:
-                tokens.append(BoolConstant(True if acc == "true" else False))
-            elif acc == "_":
-                tokens.append(Hole())
-            elif acc == "none":
-                tokens.append(NoneConstant())
-            else:
-                tokens.append(Name(acc))
-            continue
-        if current().isnumeric():
-            acc = ""
-            while not done() and current().isnumeric():
-                acc = acc + current()
-                progress()
-            tokens.append(IntegerConstant(int(acc)))
-            continue
-        if current() == "\"":
-            progress()
-            acc = ""
-            while not done() and current() != "\"":
-                acc = acc + current()
-                progress()
-            acc = acc.encode().decode('unicode_escape')
-            tokens.append(StringConstant(acc))
-            assert current() == "\""
-            progress()
-            continue
-        if current() == "=":
-            acc = ""
-            while current() == "=":
-                acc = acc + current()
-                progress()
-            if acc == "=":
-                tokens.append(Assignment())
-            elif acc == "==":
-                tokens.append(Name(acc))
-            else:
-                raise RuntimeError(f"Wat? {acc}")
-            continue
-        raise RuntimeError(f"Unexpected character: {current()}")
-
+def lex(source: str) -> List[Token]:
+    tokens: List[Token] = []
+    level = 0
+    for line, text in enumerate(source.split("\n"), start=1):
+        line_tokens = lex_line(text, line)
+        if not line_tokens:
+            continue  # Blank lines and comments are ignored, so they do not end an indented block.
+        new_level = indentation_level(text, line)
+        if new_level > level:
+            tokens += [ScopeOpen(line=line) for _ in range(new_level - level)]
+        else:
+            tokens += [ScopeClose(line=line) for _ in range(level - new_level)]
+        level = new_level
+        tokens += line_tokens
+        tokens.append(Semicolon(line=line))
+    tokens += [ScopeClose(line=len(source.split("\n"))) for _ in range(level)]
     return tokens

@@ -1,10 +1,8 @@
 from __future__ import annotations
-from __future__ import annotations
 
 from abc import ABC
-from dataclasses import dataclass
-from typing import List, Callable, Optional
-from typing import Sequence, Dict, Union
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Sequence, Union
 
 from .type_signatures import TypeSignature, TypeSignatureFunction
 
@@ -12,6 +10,8 @@ from .type_signatures import TypeSignature, TypeSignatureFunction
 @dataclass(frozen=True)
 class Definition(ABC):
     sub_definitions: Dict[str, Definition]
+    # The source line, only for error messages. It does not take part in comparisons.
+    line: int = field(default=0, compare=False, repr=False, kw_only=True)
 
 
 @dataclass(frozen=True)

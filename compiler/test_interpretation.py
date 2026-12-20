@@ -4,14 +4,13 @@ import os
 import unittest
 from typing import Any
 
-from .augmenting import augment
 from .expressions import PrimitiveExpression, Variable, Constant, Juxtaposition, Parenthesized, Call, PartialCall
-from .lexing import Name, Colon, Assignment, Semicolon, lex, Hole
+from .lexing import Name, Colon, Assignment, Semicolon, lex, Hole, ScopeOpen, ScopeClose
 from .parsing import parse_type, parse_expression, parse
 from .running import run_source
-from .type_checking import TypeCheckException
+from .errors import BehagolitError, TypeCheckException, UbiquefixException
 from .type_signatures import TypeSignaturePrimitive, TypeSignatureFunction, BuiltInPrimitiveType
-from .ubiquefix import check_types, check_expression, UbiquefixException
+from .ubiquefix import check_types, check_expression
 
 INTEGER = TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)
 
@@ -33,19 +32,15 @@ def value(x: Any) -> PrimitiveExpression:
 def resolved(source: str, expression: str) -> str:
     """Shows how an expression is resolved, e.g. `[plus 1 2]` for a call."""
     from .ubiquefix import describe
-    user_definitions, type_aliases = parse(lex(augment(source))) if source else ({}, {})
-    exp, _ = parse_expression(lex(augment(expression)))
+    user_definitions, type_aliases = parse(lex(source)) if source else ({}, {})
+    exp = parse_expression(lex(expression))
     return describe(check_expression(exp, user_definitions, type_aliases).exp)
 
 
 class TestBehagolit(unittest.TestCase):
 
-    def test_augment(self) -> None:
-        augmented = augment("foo\nbar")
-        self.assertEqual("foo;bar;", augmented)
-
     def test_lex(self) -> None:
-        tokens = lex(augment("main:None = printLine message"))
+        tokens = lex("main:None = printLine message")
         self.assertEqual([
             Name(value='main'),
             Colon(),
@@ -57,16 +52,16 @@ class TestBehagolit(unittest.TestCase):
         ], tokens)
 
     def test_lex_hole(self) -> None:
-        self.assertEqual([Name("a"), Hole(), Name("_b"), Semicolon()], lex(augment("a _ _b")))
+        self.assertEqual([Name("a"), Hole(), Name("_b"), Semicolon()], lex("a _ _b"))
 
     def test_parse_plain_type(self) -> None:
-        self.assertEqual((TypeSignaturePrimitive(BuiltInPrimitiveType.NONE), 1), parse_type(lex(augment("None"))))
+        self.assertEqual((TypeSignaturePrimitive(BuiltInPrimitiveType.NONE), 1), parse_type(lex("None")))
 
     def test_parse_function_type(self) -> None:
         self.assertEqual((TypeSignatureFunction(params=[TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER),
                                                         TypeSignaturePrimitive(BuiltInPrimitiveType.BOOLEAN)],
                                                 return_type=TypeSignaturePrimitive(BuiltInPrimitiveType.STRING)), 7),
-                         parse_type(lex(augment("(Integer, Boolean -> String)"))))
+                         parse_type(lex("(Integer, Boolean -> String)")))
 
     def test_parse_higher_order_function_type(self) -> None:
         self.assertEqual((TypeSignatureFunction(params=[TypeSignaturePrimitive(BuiltInPrimitiveType.STRING),
@@ -76,39 +71,38 @@ class TestBehagolit(unittest.TestCase):
                                                             return_type=TypeSignaturePrimitive(
                                                                 BuiltInPrimitiveType.BOOLEAN))],
                                                 return_type=TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)), 11),
-                         parse_type(lex(augment("(String, (String -> Boolean) -> Integer))"))))
+                         parse_type(lex("(String, (String -> Boolean) -> Integer)")))
 
     def test_parse_directional_function_type(self) -> None:
-        sig, _ = parse_type(lex(augment("(Integer _ Integer -> Integer)")))
+        sig, _ = parse_type(lex("(Integer _ Integer -> Integer)"))
         assert isinstance(sig, TypeSignatureFunction)
         self.assertEqual(TypeSignatureFunction([INTEGER, INTEGER], INTEGER), sig)
         self.assertEqual(1, sig.left_arity)
-        postfix, _ = parse_type(lex(augment("(Integer _ -> Integer)")))
+        postfix, _ = parse_type(lex("(Integer _ -> Integer)"))
         assert isinstance(postfix, TypeSignatureFunction)
         self.assertEqual(1, postfix.left_arity)
 
     def test_parse_plain_expression(self) -> None:
         self.assertEqual(
-            (Juxtaposition([Variable("plus"), value(1), value(2)]), 3),
-            parse_expression(lex(augment("plus 1 2"))))
+            Juxtaposition([Variable("plus"), value(1), value(2)]),
+            parse_expression(lex("plus 1 2")))
 
     def test_parse_parenthesised_expression(self) -> None:
         self.assertEqual(
             (Juxtaposition([
                 Variable("plus"),
                 Parenthesized(Juxtaposition([Variable("minus"), value(3), value(2)])),
-                Parenthesized(Juxtaposition([Variable("multiply"), value(4), value(5)]))]),
-             11),
-            parse_expression(lex(augment("plus (minus 3 2) (multiply 4 5)"))))
+                Parenthesized(Juxtaposition([Variable("multiply"), value(4), value(5)]))])),
+            parse_expression(lex("plus (minus 3 2) (multiply 4 5)")))
 
     def test_parse_definition(self) -> None:
-        definitions, _ = parse(lex(augment("a:Integer = 1")))
+        definitions, _ = parse(lex("a:Integer = 1"))
         self.assertEqual({'a': Constant(expression=PrimitiveExpression(value=1),
                                         type_sig=TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER),
                                         sub_definitions={})}, definitions)
 
     def test_parse_infix_definition(self) -> None:
-        definitions, _ = parse(lex(augment("plus2:Integer a:Integer _ b:Integer = a + b")))
+        definitions, _ = parse(lex("plus2:Integer a:Integer _ b:Integer = a + b"))
         sig = definitions["plus2"].type_sig  # type: ignore[attr-defined]
         self.assertEqual(1, sig.left_arity)
 
@@ -181,24 +175,24 @@ square:Integer x:Integer = multiply x x"""
         self.assertEqual(value("Hello, world!\nThe answer is: 42"), run_source(source, "message"))
 
     def test_type_error_wrong_definition_tfype(self) -> None:
-        definitions, type_aliases = parse(lex(augment("foo:Integer = \"hi\"")))
+        definitions, type_aliases = parse(lex("foo:Integer = \"hi\""))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_wrong_literal_argument_type(self) -> None:
-        definitions, type_aliases = parse(lex(augment("foo:Integer = plus 1 true")))
+        definitions, type_aliases = parse(lex("foo:Integer = plus 1 true"))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_wrong_definition_argument_type(self) -> None:
         source = "foo:Integer = add 1 bar\nbar:Boolean = true\nadd:Integer x:Integer y:Integer = plus x y"
-        definitions, type_aliases = parse(lex(augment(source)))
+        definitions, type_aliases = parse(lex(source))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_wrong_number_or_arguments(self) -> None:
-        definitions, type_aliases = parse(lex(augment("foo:Integer = plus 1")))
+        definitions, type_aliases = parse(lex("foo:Integer = plus 1"))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_compound_function(self) -> None:
-        definitions, type_aliases = parse(lex(augment("foo:Integer x:String = plus 1 x")))
+        definitions, type_aliases = parse(lex("foo:Integer x:String = plus 1 x"))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     # Ubiquefix notation: functions declare which parameters they take from the left.
@@ -403,9 +397,51 @@ strLength:Integer xs:StrList = 0
             self.assertEqual(expected_output, output.getvalue(), file_name)
 
     def test_resolved_structure(self) -> None:
-        self.assertIsInstance(check_expression(parse_expression(lex(augment("1 +")))[0], {}, {}).exp, PartialCall)
-        self.assertIsInstance(check_expression(parse_expression(lex(augment("1 + 2")))[0], {}, {}).exp, Call)
+        self.assertIsInstance(check_expression(parse_expression(lex("1 +")), {}, {}).exp, PartialCall)
+        self.assertIsInstance(check_expression(parse_expression(lex("1 + 2")), {}, {}).exp, Call)
 
+
+    def test_layout(self) -> None:
+        tokens = lex("a:Integer = b\n    b:Integer = 1\n\n    # comment\nc")
+        # One semicolon per line. Blank lines and comments are ignored, so they do not close the indented block.
+        self.assertEqual([Semicolon, ScopeOpen, Semicolon, ScopeClose, Semicolon],
+                         [type(t) for t in tokens if isinstance(t, (Semicolon, ScopeOpen, ScopeClose))])
+        source = """
+main:None = x |> concat y |> printLine
+    x:String = "a # b"
+
+    # The blank line and the comment do not end the block.
+    y:String = "c"
+"""
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            run_source(source)
+        self.assertEqual("a # bc\n", stdout.getvalue())
+        self.assertEqual(value(1), run_source("a:Integer = b\n\n    b:Integer = 1", "a"))
+        self.assertEqual(value(1), run_source("a:Integer = b\n    # comment\n    b:Integer = 1", "a"))
+
+    def test_error_locations(self) -> None:
+        def error(source: str) -> str:
+            with self.assertRaises(BehagolitError) as context:
+                run_source(source, "a")
+            return str(context.exception)
+
+        self.assertEqual("line 2, in `b`: Unknown name `foo`.", error("a:Integer = 1\nb:Integer = foo 2"))
+        self.assertEqual("line 2, in `b`: `+` expects Integer as argument 2, but `true` is Boolean.",
+                         error("a:Integer = b\n    b:Integer = 1 + true"))
+        self.assertEqual("line 2: `a` is defined twice.", error("a:Integer = 1\na:Integer = 2"))
+        self.assertEqual("line 1: Expected ), but found the end of the line.", error("a:Integer = (1 + 2"))
+        self.assertEqual("line 2: Indentation must be a multiple of 4 spaces.", error("a:Integer = 1\n  b:Integer = 2"))
+
+    def test_division_by_zero(self) -> None:
+        self.assertRaises(BehagolitError, run_source, "", "1 / 0")
+        self.assertRaises(BehagolitError, run_source, "", "1 % 0")
+
+    def test_section_errors_explain_the_section(self) -> None:
+        with self.assertRaises(TypeCheckException) as context:
+            run_source("a:Integer = * 2 + 1")
+        self.assertEqual("line 1, in `a`: `a` should be Integer, but `* 2 + 1` is (Integer _ -> Integer). "
+                         "It is a function, because `*` is missing its left argument.", str(context.exception))
 
 if __name__ == '__main__':
     unittest.main()

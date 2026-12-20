@@ -1,20 +1,12 @@
 from typing import Dict, Set, Optional
 
+from .errors import TypeCheckException
 from .expressions import PrimitiveExpression
 from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, BuiltInPrimitiveType, \
     TypeSignatureAny
 
 # Maps each union type to the set of its options.
 TypeAliases = Dict[TypeSignaturePrimitive, Set[TypeSignaturePrimitive]]
-
-
-class TypeCheckException(Exception):
-    pass
-
-
-def type_assert(condition: bool, error_msg: str) -> None:
-    if not condition:
-        raise TypeCheckException(error_msg)
 
 
 def options_of(type_aliases: TypeAliases, sig: TypeSignaturePrimitive) -> Set[TypeSignaturePrimitive]:

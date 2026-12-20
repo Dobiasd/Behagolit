@@ -15,10 +15,9 @@ jobs:
       - name: Install Tools
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install pylint
           python3 -m pip install mypy
       - name: Test
         run: |
           find compiler -iname "*.py" | grep -v -e "__init__.py" | xargs -L 1 mypy --strict
           python3 -m unittest compiler/test_interpretation.py
-          python3 -m compiler examples/sum_of_squares.bhg
+          for example in examples/*.bhg; do python3 -m compiler "$example"; done

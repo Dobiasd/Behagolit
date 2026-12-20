@@ -1,27 +1,22 @@
-from typing import Optional, Dict
+from typing import Optional
 
-from .augmenting import augment
 from .built_ins import default_environment
-from .expressions import Expression, Definition
-from .interpreting import evaluate, definitions_to_expressions, interpret
+from .errors import BehagolitError
+from .expressions import Expression, Variable
+from .interpreting import evaluate, definitions_to_expressions
 from .lexing import lex
 from .parsing import parse, parse_expression
 from .ubiquefix import check_types, check_expression
 
 
-def load(source: str) -> Dict[str, Definition]:
-    """Parses and type checks a program, returning the resolved user definitions."""
-    user_definitions, type_aliases = parse(lex(augment(source)))
-    return check_types(user_definitions, type_aliases)
-
-
 def run_source(source: str, expression: Optional[str] = None) -> Expression:
     """Evaluates `expression` (or `main`, if not given) in the context of the program `source`."""
-    user_definitions, type_aliases = parse(lex(augment(source))) if source.strip() else ({}, {})
+    user_definitions, type_aliases = parse(lex(source))
     resolved = check_types(user_definitions, type_aliases)
     if expression is None:
-        return interpret(resolved)
-    exp, _ = parse_expression(lex(augment(expression)))
-    typed = check_expression(exp, user_definitions, type_aliases)
-    env = definitions_to_expressions(default_environment() | resolved)
-    return evaluate(env, typed.exp)
+        if "main" not in resolved:
+            raise BehagolitError("The program has no `main`.")
+        exp: Expression = Variable("main")
+    else:
+        exp = check_expression(parse_expression(lex(expression)), user_definitions, type_aliases).exp
+    return evaluate(definitions_to_expressions(default_environment() | resolved), exp)
