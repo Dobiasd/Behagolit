@@ -35,7 +35,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Dict, FrozenSet, List, Optional, Sequence, Set
 
-from .built_ins import built_in_types
+from .built_ins import built_in_types, PRECEDENCE
 from .errors import TypeCheckException, UbiquefixException, BehagolitError
 from .expressions import Expression, Definition, Constant, CompoundFunction, PrimitiveFunction, Juxtaposition, \
     Parenthesized, Variable, PrimitiveExpression, Call, PartialCall, Section
@@ -51,6 +51,8 @@ class ScopeEntry:
     generic: FrozenSet[str] = frozenset()
     # Effects of evaluating it (only for effectful constants).
     effects: FrozenSet[str] = frozenset()
+    # Only for the built-in operators, see PRECEDENCE.
+    precedence: Optional[int] = None
 
 
 Scope = Dict[str, ScopeEntry]
@@ -68,6 +70,8 @@ class Typed:
     note: Optional[str] = None
     # Effects that happen when the expression is evaluated.
     effects: FrozenSet[str] = frozenset()
+    # Set if it is a built-in operator written as a bare name, e.g. `+`, but not `(+)`.
+    precedence: Optional[int] = None
 
     def shown(self) -> str:
         return self.source or describe(self.exp)
@@ -124,9 +128,13 @@ def with_note(message: str, typed: Typed) -> str:
 
 
 class ExpressionResolver:
-    def __init__(self, scope: Scope, types: TypeContext) -> None:
+    """Resolves atoms from left to right. An operator's right operand is resolved by a nested resolver,
+    which stops at the next operator that does not bind tighter (`stop_level`)."""
+
+    def __init__(self, scope: Scope, types: TypeContext, stop_level: Optional[int] = None) -> None:
         self.scope = scope
         self.types = types
+        self.stop_level = stop_level
         self.stack: List[Typed] = []
         self.head: Optional[Pending] = None
         self.piped: Optional[Typed] = None
@@ -134,14 +142,27 @@ class ExpressionResolver:
         self.section_operator: Optional[str] = None
         self.effects: Set[str] = set()
 
-    def resolve(self, atoms: Sequence[Expression]) -> Typed:
-        if len(atoms) == 1 and not is_pipe(atoms[0]):
-            return resolve_atom(atoms[0], self.scope, self.types)
-        for atom in atoms:
+    @property
+    def nested(self) -> bool:
+        return self.stop_level is not None
+
+    def run(self, atoms: Sequence[Expression], pos: int) -> int:
+        """Consumes atoms starting at `pos`. Returns the position after the last consumed one."""
+        while pos < len(atoms):
+            atom = atoms[pos]
             if is_pipe(atom):
+                if self.nested:
+                    break
                 self.start_pipe(atoms)
+                pos += 1
                 continue
             typed = resolve_atom(atom, self.scope, self.types)
+            if self.piped is None and self.head is None and typed.precedence is not None:
+                if self.nested and typed.precedence <= (self.stop_level or 0):
+                    break
+                self.effects |= typed.effects
+                pos = self.apply_operator(typed, atoms, pos + 1)
+                continue
             self.effects |= typed.effects
             if self.piped is not None:
                 self.continue_pipe(typed)
@@ -149,6 +170,25 @@ class ExpressionResolver:
                 self.add_right_argument(typed)
             else:
                 self.dispatch(typed)
+            pos += 1
+        return pos
+
+    def apply_operator(self, operator: Typed, atoms: Sequence[Expression], pos: int) -> int:
+        """`a + b * c`: the right operand of `+` is `b * c`, because `*` binds tighter."""
+        self.dispatch(operator)
+        if self.head is None:
+            return pos
+        operand_resolver = ExpressionResolver(self.scope, self.types, operator.precedence)
+        end = operand_resolver.run(atoms, pos)
+        if end > pos:
+            self.effects |= operand_resolver.effects
+            self.add_right_argument(operand_resolver.single_value(atoms[pos:end]))
+        return end
+
+    def resolve(self, atoms: Sequence[Expression]) -> Typed:
+        if len(atoms) == 1 and not is_pipe(atoms[0]):
+            return resolve_atom(atoms[0], self.scope, self.types)
+        self.run(atoms, 0)
         if self.piped is not None:
             raise UbiquefixException(f"`{PIPE}` needs a function on its right.")
         result = self.single_value(atoms)
@@ -223,6 +263,8 @@ class ExpressionResolver:
             self.head = pending
 
     def placeholder(self, param_type: TypeSignature, function: Typed) -> Typed:
+        if self.nested:
+            raise UbiquefixException(f"`{function.shown()}` is missing its left argument.")
         if self.section_operator is None:
             self.section_operator = function.shown()
         # `#` can not appear in names written by the user, so the parameter never hides one of them.
@@ -271,7 +313,8 @@ def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
         entry = scope.get(atom.name)
         if entry is None:
             raise TypeCheckException(f"Unknown name `{atom.name}`.")
-        return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name, effects=entry.effects)
+        return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name, effects=entry.effects,
+                     precedence=entry.precedence)
     if isinstance(atom, Parenthesized):
         inner = resolve_expression(atom.inner, scope, types)
         sig = types.resolve(inner.type_sig)
@@ -349,7 +392,8 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
 
 def global_scope(definitions: Dict[str, Definition]) -> Scope:
     """Every global definition is generic in all its type variables."""
-    scope = {name: ScopeEntry(sig, frozenset(type_variables(sig))) for name, sig in built_in_types().items()}
+    scope = {name: ScopeEntry(sig, frozenset(type_variables(sig)), precedence=PRECEDENCE.get(name))
+             for name, sig in built_in_types().items()}
     for name, definition in definitions.items():
         sig = definition_type(definition)
         scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition))

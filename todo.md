@@ -1,11 +1,9 @@
 # todo
 
-- type inference for definitions without annotations
 - effect polymorphism (e.g., a `map` that has the effects of its function), more effects than `IO`, input
 - unions: sound narrowing (pattern matching) instead of the current loose check (a union can be passed where an option is expected)
 - type errors with column numbers (currently: line of the definition, plus the source of the expression)
 - xor
-- avoid operator precedence completely: currently `1 + 2 * 3` is evaluated strictly left to right (= 9). Should mixing different operators without parentheses be a compile error instead?
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - unions with non-plain options
 - support list literals

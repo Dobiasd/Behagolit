@@ -205,10 +205,31 @@ square:Integer x:Integer = multiply x x"""
         self.assertEqual(value(3), run_source("", "1 + 2"))
         self.assertEqual(value(True), run_source("", "1 < 2"))
 
-    def test_no_operator_precedence(self) -> None:
-        # Strictly left to right. Use parentheses for anything else.
-        self.assertEqual(value(9), run_source("", "1 + 2 * 3"))
-        self.assertEqual(value(7), run_source("", "1 + (2 * 3)"))
+    def test_operator_precedence(self) -> None:
+        self.assertEqual(value(7), run_source("", "1 + 2 * 3"))
+        self.assertEqual(value(9), run_source("", "(1 + 2) * 3"))
+        self.assertEqual(value(14), run_source("", "2 * 3 + 4 * 2"))
+        self.assertEqual(value(5), run_source("", "10 - 3 - 2"))
+        self.assertEqual(value(2), run_source("", "20 / 5 / 2"))
+        self.assertEqual(value(True), run_source("", "1 + 1 == 2 and 2 * 2 == 4 or false"))
+        self.assertEqual(value(True), run_source("", "1 < 2 or 1 / 0 == 0"))
+        self.assertEqual("[+ 1 [* 2 3]]", resolved("", "1 + 2 * 3"))
+        self.assertEqual("[or [and [== [+ 1 1] 2] true] false]", resolved("", "1 + 1 == 2 and true or false"))
+
+    def test_named_functions_bind_tighter_than_operators(self) -> None:
+        self.assertEqual(value(13), run_source("", "1 + 1 upTo 3 sum * 2"))
+        self.assertEqual(value(12), run_source("", "2 * 1 upTo 3 sum"))
+        # A waiting function still takes the next atom, even an operator.
+        self.assertEqual(value(24), run_source("", "1 upTo 4 fold * 1 + 1 - 1"))
+        # `(+)` is not an operator, just a prefix function.
+        self.assertEqual(value(3), run_source("", "(+) 1 2"))
+
+    def test_sections_with_precedence(self) -> None:
+        self.assertEqual(value(7), run_source("", "3 (+ 2 * 2)"))
+        self.assertEqual(value(8), run_source("", "3 (* 2 + 2)"))
+        self.assertEqual(value(True), run_source("", "4 (% 2 == 0)"))
+        self.assertEqual(value(7), run_source("", "(10 -) 3"))
+        self.assertRaises(UbiquefixException, run_source, "", "1 + * 2")
 
     def test_user_defined_infix_and_postfix(self) -> None:
         source = "plus2:Integer a:Integer _ b:Integer = a + b\nsquared:Integer x:Integer _ = x * x"

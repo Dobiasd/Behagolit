@@ -105,6 +105,10 @@ def default_environment() -> Dict[str, Definition]:
     return env
 
 
+# Operators bind tighter the higher their level. Named functions bind tighter than all operators.
+PRECEDENCE = {"or": 1, "and": 2, "==": 3, "<": 3, ">": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5}
+
+
 def built_in_types() -> Dict[str, TypeSignature]:
     return {name: definition.type_sig for name, definition in default_environment().items()
             if isinstance(definition, PrimitiveFunction)}

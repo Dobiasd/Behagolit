@@ -121,20 +121,27 @@ right).
    `(flip prepend)` is just the flipped function, even though it is infix.
 4. `x |> f a b` means `(f) x a b`. The pipe ends the expression on its left, which has to be a single value, and
    passes it as the first argument to the function on its right.
-5. At the end, a function still waiting becomes a partial application (`10 -` is `y -> 10 - y`), and exactly one value
+5. The built-in operators bind like in math. When an operator (`+`, `*`, `==`, `and`, ...) is processed by rule 2,
+   its right operand is everything up to the next operator that does not bind tighter. Levels, from loosest:
+   `or`, `and`, `== < >`, `+ -`, `* / %`. Named functions bind tighter than all operators, and `|>` looser.
+   So `1 + 2 * 3` is `7`, `10 - 3 - 2` is `5`, and `2 * xs sum + 1` is `(2 * (xs sum)) + 1`.
+   Only a bare operator in operator position counts: `xs fold + 0` passes `+` to `fold` (rule 1), and `(+)` is a
+   plain prefix function.
+6. At the end, a function still waiting becomes a partial application (`10 -` is `y -> 10 - y`), and exactly one value
    must remain. `1 2` or `plus 1 2 3` are errors.
 
 Additionally, `(plus)`, i.e., a name in parentheses, is a prefix function, whatever its declared shape:
 `(+) 1 2` is `3`. (Same as in Haskell.)
 
-Evaluation is strictly left to right, so operators are left-associative and have no precedence:
-`10 - 3 - 2` is `5`, and `1 + 2 * 3` is `9`.
+Apart from the operator levels, evaluation is strictly left to right. Operators of the same level are
+left-associative: `10 - 3 - 2` is `5`. A section takes its parameter on the left of the whole expression:
+`* 2 + 1` is `x -> x * 2 + 1`, and `+ 1 * 2` is `x -> x + 2`.
 
 ### Examples
 
 ```
-1 + 2 * 3                                  # 9, strictly left to right, no operator precedence
-1 + (2 * 3)                                # 7
+1 + 2 * 3                                  # 7, operators bind like in math
+(1 + 2) * 3                                # 9
 numbers map square sum                     # sum (map numbers square)
 numbers map squared sum                    # the same, with the postfix squared passed as an argument
 numbers map square map square sum          # sum (map (map numbers square) square)
@@ -203,7 +210,8 @@ types never choose the parse.
   Here, a section can be a whole chain, like `(% 3 == 0)`.
 - F# and Elixir: the pipe operator `|>`. Like in Elixir, it fills the first parameter, so `x |> f a` is `f x a`.
 - [Smalltalk](https://en.wikipedia.org/wiki/Smalltalk): unary messages are postfix (`3 squared printString`), and
-  binary operators are evaluated left to right without precedence (`1 + 2 * 3` is `9`).
+  binary operators are evaluated left to right without precedence (`1 + 2 * 3` is `9`). Behagolit used to do
+  that, too, but now follows math for its built-in operators.
 - [Prolog](https://www.swi-prolog.org/pldoc/man?predicate=op/3): `op/3` declares prefix, infix, or postfix operators
   per name, including words.
 - An early sketch of this repository wrote directional types as `f: res <- A <- B <- C`. The `_` in
@@ -215,6 +223,8 @@ types never choose the parse.
 
 ### Decisions
 
+- Built-in operators bind like in math (`1 + 2 * 3` is `7`).
+- Every definition needs a type annotation; there is no type inference.
 - A function value as the left argument of an operator needs `|>` (`inc |> fwdCompose twice`). Passing functions
   to the right (`map`, `filter`, `fold`) is much more common, and rule 1 keeps that free of parentheses.
 - Sections don't need parentheses. That keeps one rule instead of two and allows point-free definitions like
@@ -227,6 +237,5 @@ Still unknown. The pipeline style reads nicely, and the rules are small. (The fi
 [on Reddit](https://www.reddit.com/r/ProgrammingLanguages/comments/1f2jofh/idea_ubiquefix_functioncall_syntax_prefix_infix/),
 which led to this second attempt.) Open questions:
 
-- Is "no operator precedence" (`1 + 2 * 3` is `9`) acceptable, or should mixing operators without parentheses be
-  rejected?
-- Type inference: currently, every definition needs a type annotation.
+- Should user-defined infix functions (like `divisibleBy`) be able to declare a precedence level? Currently, they
+  bind like all named functions: tighter than operators.
