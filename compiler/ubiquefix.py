@@ -40,7 +40,7 @@ from .errors import TypeCheckException, UbiquefixException, BehagolitError
 from .expressions import Expression, Definition, Constant, CompoundFunction, PrimitiveFunction, Juxtaposition, \
     Parenthesized, Variable, PrimitiveExpression, Call, PartialCall, Section
 from .type_checking import TypeContext, TypeDefinitions, derive_type
-from .type_signatures import TypeSignature, TypeSignatureFunction, type_variables
+from .type_signatures import TypeSignature, TypeSignatureFunction, TypeSignaturePrimitive, type_variables, type_to_str
 
 
 @dataclass(frozen=True)
@@ -299,9 +299,11 @@ class ExpressionResolver:
             self.finish(head)
 
     def finish(self, pending: Pending) -> None:
-        self.effects |= pending.function_type.effects
         args = pending.left + pending.right
-        if pending.function.passes_effects:
+        if not pending.function.passes_effects:
+            self.effects |= pending.function_type.effects
+        else:
+            # Its declared type has all effects, for when it's used as a value. A call has only those of its arguments.
             for arg in args:
                 arg_type = self.types.resolve(arg.type_sig)
                 if isinstance(arg_type, TypeSignatureFunction):
@@ -400,8 +402,10 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
         undeclared = resolved.effects - declared_effects(definition)
         if undeclared:
             effects = ", ".join(sorted(undeclared))
+            needed = ", ".join(sorted(undeclared | declared_effects(definition)))
             raise TypeCheckException(
-                f"`{name}` has the effect {effects}, but does not declare it. Add `! {effects}` after its type.")
+                f"`{name}` has the effect{'s' if len(undeclared) > 1 else ''} {effects}, but does not declare "
+                f"{'them' if len(undeclared) > 1 else 'it'}. Write `! {needed}` after its type.")
     except BehagolitError as e:
         e.locate(definition.line or None, name)
         raise
@@ -424,6 +428,30 @@ def global_scope(definitions: Dict[str, Definition]) -> Scope:
     return scope
 
 
+def runtime_tags(option: TypeSignature, type_definitions: TypeDefinitions) -> Set[str]:
+    """What `U.match` looks at to tell options apart at runtime: the struct name or the built-in type."""
+    if isinstance(option, TypeSignatureFunction):
+        return {"a function"}
+    if not isinstance(option, TypeSignaturePrimitive):
+        raise TypeCheckException(f"A union option can't be the type variable `{type_to_str(option)}`, "
+                                 f"because its values could not be told apart from the other options at runtime. "
+                                 f"Wrap it in a struct instead.")
+    definition = type_definitions.get(option.name)
+    if definition is not None and definition.options is not None:
+        return set().union(*(runtime_tags(o, type_definitions) for o in definition.options))
+    return {option.name}
+
+
+def check_options_are_distinguishable(name: str, type_definitions: TypeDefinitions) -> None:
+    seen: Set[str] = set()
+    for option in type_definitions[name].options or []:
+        tags = runtime_tags(option, type_definitions)
+        if tags & seen:
+            raise TypeCheckException(f"The options of the union `{name}` overlap ({', '.join(sorted(tags & seen))}), "
+                                     f"so they could not be told apart at runtime.")
+        seen |= tags
+
+
 def check_types(definitions: Dict[str, Definition], type_definitions: TypeDefinitions,
                 imported: Optional[Dict[str, Definition]] = None) -> Dict[str, Definition]:
     """Resolves the ubiquefix notation in all definitions and type checks them.
@@ -431,12 +459,14 @@ def check_types(definitions: Dict[str, Definition], type_definitions: TypeDefini
     Returns the definitions with all juxtapositions replaced by explicit (partial) calls."""
     types = TypeContext(type_definitions)
     for type_name, type_definition in type_definitions.items():
-        for option in type_definition.options or []:
-            try:
+        try:
+            for option in type_definition.options or []:
                 types.check_exists(option)
-            except BehagolitError as e:
-                e.locate(None, type_name)
-                raise
+            if type_definition.options is not None:
+                check_options_are_distinguishable(type_name, type_definitions)
+        except BehagolitError as e:
+            e.locate(None, type_name)
+            raise
     for name, definition in definitions.items():
         if isinstance(definition, PrimitiveFunction):
             types.check_exists(definition.type_sig)

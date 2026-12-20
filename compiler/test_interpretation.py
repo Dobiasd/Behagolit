@@ -516,6 +516,22 @@ area:Integer s:Shape _ = s Shape.match circle rect (* 1) 0
         # Only the matching branch is evaluated.
         self.assertEqual(value(1), run_source("", "1 upTo 1 List.match (1 / 0) const"))
 
+    def test_union_match_used_as_a_value_has_all_effects(self) -> None:
+        helper = "\n    printHead:None ! Output x:Integer rest:List[Integer] = intToStr x |> printLine"
+        self.assertRaises(TypeCheckException, run_source,
+                          "main:None ! Output = (List.match) (1 upTo 2) none printHead" + helper)
+        self.assertRaises(TypeCheckException, run_source,
+                          "m:((Integer, List[Integer] -> None ! Output) -> None) = 1 upTo 2 List.match none\n"
+                          "main:None = m printHead" + helper)
+
+    def test_union_options_must_be_distinguishable_at_runtime(self) -> None:
+        for source in ["Maybe[a] := union None | a",
+                       "Box[a] := struct v:a\nB := union Box[Integer] | Box[String]",
+                       "U := union (Integer -> Integer) | (String -> String)",
+                       "U := union List[Integer] | None"]:
+            with self.subTest(source=source):
+                self.assertRaises(TypeCheckException, run_source, source, "1")
+
     def test_union_match_has_the_effects_of_its_branches(self) -> None:
         source = """
 main:None {effects}= 1 upTo 2 List.match none printHead
@@ -602,7 +618,7 @@ subtracting:(Integer _ -> Integer) n:Integer = - n
         with self.assertRaises(TypeCheckException) as context:
             run_source('greet:None = printLine "hi"')
         self.assertEqual("line 1, in `greet`: `greet` has the effect Output, but does not declare it. "
-                         "Add `! Output` after its type.", str(context.exception))
+                         "Write `! Output` after its type.", str(context.exception))
         # Using an effectful constant or calling an effectful function has the effect, too.
         self.assertRaises(TypeCheckException, run_source, 'greet:None ! Output = printLine "hi"\nmain:None = greet')
         self.assertRaises(TypeCheckException, run_source, 'shout:None ! Output s:String = printLine s\n'

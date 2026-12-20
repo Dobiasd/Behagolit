@@ -329,7 +329,8 @@ def union_match(name: str, types: TypeDefinitions) -> Definition:
             branch_types.append(TypeSignatureFunction([option], result, effects=all_effects))
             kinds.append("whole")
     union_type = TypeSignaturePrimitive(name, tuple(TypeVariable(p) for p in definition.params))
-    sig = TypeSignatureFunction([union_type] + branch_types, result, 1)
+    # The effects are those of the branches, see `PrimitiveFunction.passes_effects`.
+    sig = TypeSignatureFunction([union_type] + branch_types, result, 1, all_effects)
     return PrimitiveFunction({}, sig, ["value"] + [f"on{i + 1}" for i in range(len(branch_types))],
                              union_matcher(name, definition.options, kinds, types), lazy=True, passes_effects=True)
 
