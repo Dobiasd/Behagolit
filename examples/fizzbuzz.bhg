@@ -1,0 +1,20 @@
+# FizzBuzz from 1 to 15, showing infix and postfix functions and the pipe.
+
+main:None = 1 upTo 15 mapToStr fizzBuzz joinedWith ", " |> printLine
+
+IntListElem := struct head:Integer tail:IntList
+IntList := union None | IntListElem
+StrListElem := struct head:String tail:StrList
+StrList := union None | StrListElem
+
+upTo:IntList from:Integer _ to:Integer = ifElse (from > to) none (IntListElem from ((from + 1) upTo to))
+
+mapToStr:StrList xs:IntList _ f:(Integer -> String) = ifElse (xs == none) none (StrListElem (f (IntListElem.head xs)) ((IntListElem.tail xs) mapToStr f))
+
+joinedWith:String xs:StrList _ separator:String = ifElse (xs == none) "" (concat (StrListElem.head xs) rest)
+    rest:String = ifElse ((StrListElem.tail xs) == none) "" (concat separator ((StrListElem.tail xs) joinedWith separator))
+
+# `divisibleBy` is infix. `n divisibleBy 3` reads like a sentence.
+divisibleBy:Boolean n:Integer _ d:Integer = n % d == 0
+
+fizzBuzz:String n:Integer = ifElse (n divisibleBy 15) "FizzBuzz" (ifElse (n divisibleBy 3) "Fizz" (ifElse (n divisibleBy 5) "Buzz" (intToStr n)))

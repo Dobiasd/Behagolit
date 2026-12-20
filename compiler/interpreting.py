@@ -1,13 +1,10 @@
 from functools import partial
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from .built_ins import default_environment
 from .expressions import PrimitiveClosure, Expression, Call, PrimitiveExpression, Variable, CompoundClosure, \
-    CompoundFunction, PrimitiveFunction, Constant, Definition, ConstantClosure
-
-
-def raise_type_error(expected: str, given: str) -> None:
-    raise RuntimeError(f"Incorrect type. {given} given. {expected} wanted.")
+    CompoundFunction, PrimitiveFunction, Constant, Definition, ConstantClosure, PartialCall, PartialClosure, \
+    Juxtaposition, Parenthesized, Section
 
 
 def extend_env(environment: Dict[str, Expression],
@@ -17,17 +14,20 @@ def extend_env(environment: Dict[str, Expression],
 
 
 def apply(closure: Expression, arguments: List[Expression]) -> Expression:
+    if isinstance(closure, PartialClosure):
+        remaining = iter(arguments)
+        filled = [next(remaining) if operand is None else operand for operand in closure.operands]
+        return apply(closure.function, filled)
     if isinstance(closure, PrimitiveClosure):
         return closure.impl(*list(map(partial(evaluate, closure.environment), arguments)))
     if isinstance(closure, CompoundClosure):
         extended_env = extend_env(closure.environment, closure.parameters, arguments)
         return evaluate(extended_env, closure.body)
-    else:
-        raise RuntimeError(f"Unknown closure type to apply: {closure}")
+    raise RuntimeError(f"Unknown closure type to apply: {closure}")
 
 
 def evaluate(environment: Dict[str, Expression], exp: Expression) -> Expression:
-    if isinstance(exp, PrimitiveExpression):
+    if isinstance(exp, (PrimitiveExpression, PartialClosure)):
         return exp
     if isinstance(exp, PrimitiveClosure):
         return PrimitiveClosure(exp.parameters, environment | exp.environment, exp.impl)
@@ -49,8 +49,14 @@ def evaluate(environment: Dict[str, Expression], exp: Expression) -> Expression:
         evaluated_operator = evaluate(environment, exp.operator)
         evaluated_operands = list(map(partial(evaluate, environment), exp.operands))
         return apply(evaluated_operator, evaluated_operands)
-    else:
-        raise RuntimeError(f"Unknown expression type to evaluate: {exp}")
+    if isinstance(exp, Section):
+        return CompoundClosure(exp.parameters, environment, exp.body)
+    if isinstance(exp, PartialCall):
+        operands: List[Optional[Expression]] = [None if o is None else evaluate(environment, o) for o in exp.operands]
+        return PartialClosure(evaluate(environment, exp.operator), operands)
+    if isinstance(exp, (Juxtaposition, Parenthesized)):
+        raise RuntimeError("Expression has to be resolved (check_types) before it can be evaluated.")
+    raise RuntimeError(f"Unknown expression type to evaluate: {exp}")
 
 
 def strip_definition_type(d: Definition) -> Expression:
@@ -69,8 +75,9 @@ def definitions_to_expressions(definitions: Dict[str, Definition]) -> Dict[str, 
     return dict(zip(definitions, map(strip_definition_type, definitions.values())))
 
 
-def interpret(definitions: Dict[str, Definition]) -> None:
+def interpret(definitions: Dict[str, Definition]) -> Expression:
+    """Evaluates `main` of already type-checked (resolved) definitions."""
     main = definitions["main"]
     assert isinstance(main, Constant)
-
-    evaluate(definitions_to_expressions(default_environment()), main.expression)
+    env = definitions_to_expressions(default_environment() | definitions)
+    return evaluate(env, Variable("main"))

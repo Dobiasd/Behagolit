@@ -68,6 +68,12 @@ class VerticalBar(Token):
 
 
 @dataclass(frozen=True)
+class Hole(Token):
+    """A lone `_`, marking the position of the function name among its parameters."""
+    pass
+
+
+@dataclass(frozen=True)
 class Semicolon(Token):
     pass
 
@@ -145,8 +151,12 @@ def lex(augmented_source_orig: str) -> List[Token]:
             progress()
             continue
         if current() == "|":
-            tokens.append(VerticalBar())
             progress()
+            if not done() and current() == ">":
+                progress()
+                tokens.append(Name("|>"))
+                continue
+            tokens.append(VerticalBar())
             continue
         if current() in ["+", "*", "/", "%", "<", ">"]:
             tokens.append(Name(current()))
@@ -159,6 +169,8 @@ def lex(augmented_source_orig: str) -> List[Token]:
                 progress()
             if acc in ["true", "false"]:
                 tokens.append(BoolConstant(True if acc == "true" else False))
+            elif acc == "_":
+                tokens.append(Hole())
             elif acc == "none":
                 tokens.append(NoneConstant())
             else:

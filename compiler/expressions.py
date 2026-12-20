@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass
-from typing import List, Callable
+from typing import List, Callable, Optional
 from typing import Sequence, Dict, Union
 
 from .type_signatures import TypeSignature, TypeSignatureFunction
@@ -56,6 +56,33 @@ class Variable(Expression):
 
 
 @dataclass(frozen=True)
+class Juxtaposition(Expression):
+    """Unresolved sequence of atoms as written in the source, e.g. `xs map square sum`.
+    The ubiquefix resolution turns it into (partial) calls."""
+    atoms: Sequence[Expression]
+
+
+@dataclass(frozen=True)
+class Parenthesized(Expression):
+    """An atom written in parentheses. `(plus)` strips the fixity of a name."""
+    inner: Expression
+
+
+@dataclass(frozen=True)
+class PartialCall(Expression):
+    """A partial application. Operands are in declared parameter order, None marks a still open parameter."""
+    operator: Expression
+    operands: Sequence[Optional[Expression]]
+
+
+@dataclass(frozen=True)
+class Section(Expression):
+    """An expression with missing left arguments, e.g. `(% 3 == 0)`. They become its parameters."""
+    parameters: List[str]
+    body: Expression
+
+
+@dataclass(frozen=True)
 class ConstantClosure(Expression):
     environment: Dict[str, Expression]
     body: Expression
@@ -66,6 +93,12 @@ class CompoundClosure(Expression):
     parameters: List[str]
     environment: Dict[str, Expression]
     body: Expression
+
+
+@dataclass(frozen=True)
+class PartialClosure(Expression):
+    function: Expression
+    operands: Sequence[Optional[Expression]]
 
 
 @dataclass(frozen=True)

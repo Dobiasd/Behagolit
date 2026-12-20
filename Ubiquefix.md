@@ -1,228 +1,213 @@
 # Idea: "ubiquefix" notation
 
-This document outlines a new function-call syntax, which perhaps could be used in a (not-yet-existing) programming language.
+This document describes the function-call syntax of Behagolit. Every example in it is covered by the tests in
+`compiler/test_interpretation.py`.
 
-## Common notation syntaxes for (mathematical and other) expressions
+## Common notations for function calls
 
 ### [Prefix notation](https://en.wikipedia.org/wiki/Polish_notation)
 
 ```
-function arg1 arg2
+plus 1 2
 ```
 
-This is not only used in languages like Haskell etc, but also the function call syntax in many mainstream programming
-languages is somewhat similar, at least regarding the order of the three tokens:
-
-```
-function(arg1, arg2)
-```
-
-Examples:
-
-```
-+ 1 2
-add(1, 2)
-```
+Used by Haskell, Lisp, etc. Mainstream languages are similar regarding the order: `plus(1, 2)`.
 
 ### [Infix notation](https://en.wikipedia.org/wiki/Infix_notation)
-
-```
-arg1 function arg2
-```
-
-It's used for binary functions (functions with an arity of 2), and is very well known from mathematical notation.
-Example:
 
 ```
 1 + 2
 ```
 
+Well known from mathematics, but usually only available for binary operators.
+
 ### [Postfix notation](https://en.wikipedia.org/wiki/Reverse_Polish_notation)
-
-```
-arg1 arg2 function
-```
-
-This is not so common anymore. But in the past, it was popular in calculators, and it is used in stack-oriented
-programming languages such as Forth, etc.
-
-Example:
 
 ```
 1 2 +
 ```
 
-## Ubiquefix notation
+Used by stack-oriented languages like Forth or Factor, and by old calculators.
 
-This syntax combines prefix, infix, and postfix into a more general notation.
+## The goal
 
-A function fills its parameter cavities by attracting surrounding values from left to right.
-
-This means, all the following are valid, and they all mean the same thing:
-
-```
-function arg1 arg2 
-arg1 function arg2
-arg1 arg2 function
-```
-
-For functions with more than two parameters, it works the same way:
+Allow all three, so that code can be written in the order in which it is read. For example, given a list of integers,
+a `map` function and a `sum` function, the sum of squares should be
 
 ```
-function arg1 arg2 arg3
-arg1 function arg2 arg3
-arg1 arg2 function arg3
-arg1 arg2 arg3 function
+numbers map square sum
 ```
 
-To disambiguate expressions containing more than one function application, expressions in ubiquefix notation are
-left-associative. The advantages of this choice will become apparent later.
+i.e., a [pipeline](https://en.wikipedia.org/wiki/Pipeline_(Unix)) that reads from left to right, without a pipe
+operator between the steps (like `|>` in F# or Elixir) or method-call syntax (like `numbers.map(square).sum()`).
+(Behagolit has `|>` too, but only to feed values to functions that are declared prefix.)
 
-## Partial function application
+## First attempt: let the types decide (does not work)
 
-A function fuses with its neighbor values until it's either full (i.e., fully applied) or until there are no more values left to
-fuse with.
+The first version of this idea was: every function can be used in any position, and fills its parameters with the
+values next to it. If it's unclear which function is applied to which (e.g., `f g`), the type system decides,
+because "there are no situations in which both ways would work".
 
-Given a function taking an `A` and `B`, and returning a `C`
+That claim holds as long as there are no generics: for both `f g` and `g f` to be valid, the parameter type of `f`
+would have to contain the type of `g`, which would have to contain the type of `f`, i.e., an infinite type.
 
-```
-f : A, B -> C
-```
-
-and a value
-
-```
-a : A
-```
-
-`f a` and `a f` both result in a partially applied function of type
+But it breaks down as soon as generic functions exist. Consider
 
 ```
-B -> C
+numbers map toString
 ```
 
-Arguments from the left side of a function are shifted into the parameter cavities from the left.
-Arguments from the right side of a function are shifted into the parameter cavities from the right.
+with `map : List[a], (a -> b) -> List[b]` and a generic `toString : t -> String`. Both of the following type check:
 
-Example:
+- `map` takes `toString` as its function argument, giving a `List[String]`. (That's what was meant.)
+- `toString` takes the partial application `numbers map` as its argument, giving a `String`. (Nonsense.)
 
-```
-f : A, B, C -> D
-```
+The same happens with `id`, `const`, `print`, `Some`, function composition, etc. So in a language with generics,
+"types decide" means that the parser must try multiple parses and pick the one that type checks, which
 
-```
-a f : B, C -> D
-a b f : C -> D
-f c : A, B -> D
-f b c : A -> D
-a f c : B -> D
-```
+- makes parsing and type inference depend on each other (circularly),
+- turns many mistakes (e.g., a forgotten argument) into a different, valid parse with a confusing error far away
+  (or no error at all),
+- forces a human reader to know all types to even see the structure of an expression.
 
-Here we can see that infix notation emerges automatically from first fusing with arguments on the left side (postfix
-style) and then fusing with arguments on the right side (prefix style):
+## Second attempt: directional (bilateral) functions
 
-```
-f : A, B -> C
-```
+The fix is to make the position of the parameters part of a function's *declaration*, like operator fixity in
+Haskell or [mixfix operators](https://agda.readthedocs.io/en/latest/language/mixfix-operators.html) in Agda.
+Types are then never used to choose between two parses.
 
-`a f b` is just `f` being first (partially) applied to `a` (`(a f) b`) resulting in an intermediate function of
-type `B -> C`, which is then applied to `c`.
+### Declaring the shape of a function
 
-### But why?
-
-Because the versatility of ubiquefix notation allows for quite expressive/readable code. Example:
-
-Given a string containing a comma-separated list of integer values (e.g., `42,1,23`)
+A `_` among the parameters marks where the function name stands:
 
 ```
-input : String
+square:Integer x:Integer = x * x                       # prefix:  square 3
+squared:Integer x:Integer _ = x * x                    # postfix: 3 squared
+plus2:Integer a:Integer _ b:Integer = a + b            # infix:   40 plus2 2
+minus2:Integer a:Integer b:Integer _ = a - b           # postfix with two parameters: 5 2 minus2
 ```
 
-which we want to parse and then calculate the sum of their squares with these helper functions
+Without a `_`, a function is prefix. The symbolic built-ins `+ - * / % < > ==` and `and`, `or` are infix; the
+built-in words (`plus`, `multiply`, `concat`, ...) are prefix.
+
+We call the number of parameters on the left and right side of the name the *shape* of the function.
+The shape is part of the name, not of the type: `squared` and `square` both have the type `(Integer -> Integer)`, and
+both can be passed where such a function is wanted.
+
+A function-typed parameter gets its shape from its type annotation:
 
 ```
-split : String, Character -> List[String]
-map : List[A], (A -> B) -> List[B]
-stringToInteger : String -> Integer
-square : Integer -> Integer
-sum : List[Integer] -> Integer
+applyInfix:Integer f:(Integer _ Integer -> Integer) = 40 f 2
+applyPrefix:Integer f:(Integer, Integer -> Integer) = f 40 2
 ```
 
-we can construct a [pipeline-like expression](https://en.wikipedia.org/wiki/Pipeline_(Unix))
+### Resolution rules
+
+An expression is a sequence of atoms (literals, names, and expressions in parentheses). It is read from left to
+right, with a stack of finished values and at most one *waiting* function (one that still needs arguments from its
+right).
+
+1. If a function is waiting, the next atom becomes its next argument, as a whole, whatever its shape. So
+   `numbers map squared` passes `squared` to `map`, even though `squared` is postfix.
+2. Otherwise, the atom is processed:
+    - A non-function value is pushed onto the stack.
+    - A function takes its left arguments from the stack (the nearest value goes into the nearest parameter) and
+      then waits for its right arguments.
+    - If left arguments are missing, they become the parameters of the whole expression (a *section*).
+      `% 3 == 0` is the function `x -> x % 3 == 0`.
+3. When a function has all its arguments, its result is processed by rule 2 again. So if the result is a function
+   itself, it continues to consume atoms (that's currying: `foo 40 2` works if `foo 40` returns a function).
+4. `x |> f a b` means `(f) x a b`. The pipe ends the expression on its left, which has to be a single value, and
+   passes it as the first argument to the function on its right.
+5. At the end, a function still waiting becomes a partial application (`10 -` is `y -> 10 - y`), and exactly one value
+   must remain. `1 2` or `plus 1 2 3` are errors.
+
+Additionally, `(plus)`, i.e., a name in parentheses, is a prefix function, whatever its declared shape:
+`(+) 1 2` is `3`. (Same as in Haskell.)
+
+Evaluation is strictly left to right, so operators are left-associative and have no precedence:
+`10 - 3 - 2` is `5`, and `1 + 2 * 3` is `9`.
+
+### Examples
 
 ```
-input split ',' map stringToInteger map square sum
+1 + 2 * 3                                  # 9, strictly left to right, no operator precedence
+1 + (2 * 3)                                # 7
+numbers map square sum                     # sum (map numbers square)
+numbers map squared sum                    # the same, with the postfix squared passed as an argument
+numbers map square map square sum          # sum (map (map numbers square) square)
+numbers filter (% 2 == 0) map (* 10) sum   # sections as arguments
+numbers (map square sum)                   # a section is a reusable pipeline
+numbers sum |> intToStr |> printLine       # |> feeds prefix functions
+numbers |> map square |> sum               # |> also works with infix and postfix functions
+numbers map (map square) sum               # type error: `map square` is (IntList -> IntList), not (Integer -> Integer)
+1 upTo 15 mapToStr fizzBuzz joinedWith ", " |> printLine  # see examples/fizzbuzz.bhg
 ```
 
-which can be read nicely from left to right. (Remember, ubiquefix notation is left-associative.)
-
-Refactored a bit, it looks like this:
+Sections and the pipe make it possible to write a whole definition as a pipeline:
 
 ```
-input splitOnComma stringsToIntegers squareIntegers
-    splitOnComma = split ','
-    stringsToIntegers = map stringToInteger
-    squareIntegers = map square
+sumOfSquares:(IntList _ -> Integer) = map square sum
+numbers sumOfSquares
 ```
 
-The definitions of these helper functions use partial function application (with prefix-like notation), which gives
-these helpers the following types:
+A function at the start of an expression waits for its argument (rule 1). To use a function value as the left
+argument of an operator, pass it with `|>`:
 
 ```
-splitOnComma : String -> List[String]
-stringsToIntegers : List[String] -> List[Integer]
-squareIntegers : List[Integer] -> Integer
+fwdCompose:(Integer -> Integer) f:(Integer -> Integer) _ g:(Integer -> Integer) = composition
+    composition:Integer x:Integer = g (f x)
+
+inc fwdCompose twice                       # type error: `fwdCompose` is passed to `inc`
+inc |> fwdCompose twice                    # fwdCompose inc twice
 ```
 
-The pipeline itself (`input splitOnComma stringsToIntegers squareIntegers`) uses the postfix-notation style to let the
-data flow from left to right through the listed functions.
+The `f g` question from the first attempt now has an answer that doesn't depend on types. With
+`g:Integer h:(Integer -> Integer) = h 41` (prefix), `g f` passes `f` to `g`, and `f g` passes `g` to `f`, which is a
+type error. Even if `g` was declared postfix (`h:(Integer -> Integer) _`), `f g` would pass `g` to `f`, because `f` is
+waiting (rule 1). Passing `f` to the postfix `g` is written `f |> g`.
 
-Using function composition, we could also do
+### Where types are still used
 
-```
-input doTheThing
-    doTheThing = splitOnComma . stringsToIntegers . squareIntegers
-```
+A bare name's shape comes from its declaration. Values that are not bare names (results of calls, expressions in
+parentheses, partial applications) get their shape from their type. That's needed to know that, e.g., `foo 40`
+returns a function, which then takes `2`. So the grammar is not context-free, but the parse is deterministic: there is
+never more than one candidate, and type checking happens after each step, not as a way to choose.
 
-### Alleged ambiguities (and their resolution)
+Behagolit has no generics yet, so all these types are known from the declarations. With generics, a call result
+whose type is an unresolved type variable would be treated as a non-function value (and would need an annotation to be
+applied further).
 
-If two functions are next to each other, the ambiguity of which is applied to which, is resolved by the type system,
-i.e., there are no situations in which both ways ("apply f to g" *and* "apply g to f") would work. Example:
+### Prior art
 
-```
-f : A -> B
-g : (A -> B) -> C
-```
+- [Combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar) (and the Lambek
+  calculus) from linguistics has directional function types: `A\B` takes an `A` from the left, `B/A` takes an `A`
+  from the right. That's very close to the shapes here. In natural language, such parses are ambiguous on purpose;
+  here, declaring the shapes per name removes the ambiguity.
+- [Agda](https://agda.readthedocs.io/en/latest/language/mixfix-operators.html) and Lean: mixfix operators like
+  `if_then_else_`.
+- Haskell: infix operators by fixity, sections like `(+ 1)`, and `(+)` to use an operator as a prefix function.
+  Here, a section can be a whole chain, like `(% 3 == 0)`.
+- F# and Elixir: the pipe operator `|>`. Like in Elixir, it fills the first parameter, so `x |> f a` is `f x a`.
+- [Smalltalk](https://en.wikipedia.org/wiki/Smalltalk): unary messages are postfix (`3 squared printString`), and
+  binary operators are evaluated left to right without precedence (`1 + 2 * 3` is `9`).
+- [Prolog](https://www.swi-prolog.org/pldoc/man?predicate=op/3): `op/3` declares prefix, infix, or postfix operators
+  per name, including words.
+- An early sketch of this repository wrote directional types as `f: res <- A <- B <- C`. The `_` in
+  `(A _ B -> C)` is the same idea, but it keeps the usual order of parameters.
+- [Uniform function call syntax](https://en.wikipedia.org/wiki/Uniform_function_call_syntax) in D and Nim:
+  `numbers.map(square).sum()`.
+- Forth, Factor, Joy: postfix-only; the reader needs to know the arity of every word to see the structure.
+  Behagolit needs the shape of every name, which is visible at its definition.
 
-```
-f g
-```
+### Is it good?
 
-`f` can't be applied to `g`, thus `g` is applied to `f`. (The same is true if we swap the order in the expression, i.e.,
-have `g f`.)
+Still unknown. The pipeline style reads nicely, and the rules are small. (The first attempt was discussed
+[on Reddit](https://www.reddit.com/r/ProgrammingLanguages/comments/1f2jofh/idea_ubiquefix_functioncall_syntax_prefix_infix/),
+which led to this second attempt.) Open questions:
 
-In case neither direction is valid, it's just a type error.
-
-### Function composition
-
-Function composition can be implemented as a function provided by the standard library:
-
-```
-fwdCompose:(a->c) f:(a->b) g:(b->c) = composition
-    composition x = x f g
-```
-
-(`a`, `b`, and `c` are type variables here, i.e., `fwdCompose` is a generic function.)
-
-And then be used like this:
-
-```
-fAndThenG = f fwdCompose g
-```
-
-### Is ubiquefix notation good?
-
-I don't yet know.
-
-Sure, the fact, that the order of functions and their arguments is not the same in each (sub-) expression takes getting
-used to. But maybe it's worth it. I'd love to find out!
+- Is "no operator precedence" (`1 + 2 * 3` is `9`) acceptable, or should mixing operators without parentheses be
+  rejected?
+- Passing a function to an operator on its left needs `|>` (`inc |> fwdCompose twice`). Is that rare enough?
+- A section is any expression starting with an operator. Should it require parentheses?
+- How does it interact with generics and type inference? (Not implemented yet.)

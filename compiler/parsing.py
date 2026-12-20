@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from functools import partial
 from typing import List, Dict, Tuple, Set
 
-from .expressions import Expression, PrimitiveExpression, Variable, Call, CompoundFunction, PrimitiveFunction, Constant, \
-    Definition
+from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunction, PrimitiveFunction, Constant, \
+    Definition, Juxtaposition, Parenthesized
 from .lexing import Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, LeftParenthesis, \
-    RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, ScopeClose
+    RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, ScopeClose, Hole
 from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, BuiltInPrimitiveType, \
     CustomPrimitiveType
 
@@ -38,70 +38,77 @@ def primitive_type_signature_from_name(name: str) -> TypeSignaturePrimitive:
         BuiltInPrimitiveType[name.upper()] if is_primitive_type_name(name) else CustomPrimitiveType(name))
 
 
+class ParseException(Exception):
+    pass
+
+
 def parse_type(tokens: List[Token]) -> Tuple[TypeSignature, int]:
+    """Parses `Integer` or a function type like `(Integer, Boolean -> String)`.
+    Commas between parameter types are optional. A `_` marks the position of the function
+    among its parameters, e.g., `(Integer _ Integer -> Integer)` for an infix function."""
     idx = 0
     curr = tokens[idx]
     idx += 1
     if isinstance(curr, Name):
         return primitive_type_signature_from_name(curr.value), idx
     if isinstance(curr, LeftParenthesis):
-        param_types = []
-        new_type, progress = parse_type(tokens[idx:])
-        param_types.append(new_type)
-        idx += progress
-        while isinstance(tokens[idx], Comma):
-            idx += 1
+        param_types: List[TypeSignature] = []
+        left_arity = 0
+        has_hole = False
+        while not isinstance(tokens[idx], Arrow):
+            if isinstance(tokens[idx], Comma):
+                idx += 1
+                continue
+            if isinstance(tokens[idx], Hole):
+                if has_hole:
+                    raise ParseException("Only one _ allowed in a function type.")
+                has_hole = True
+                left_arity = len(param_types)
+                idx += 1
+                continue
             new_type, progress = parse_type(tokens[idx:])
             param_types.append(new_type)
             idx += progress
-        assert isinstance(tokens[idx], Arrow)
+        if len(param_types) == 0:
+            raise ParseException("A function type needs at least one parameter.")
         idx += 1
         return_type, progress = parse_type(tokens[idx:])
         idx += progress
-        assert isinstance(tokens[idx], RightParenthesis)
+        if not isinstance(tokens[idx], RightParenthesis):
+            raise ParseException("Expected ) at the end of a function type.")
         idx += 1
-        return TypeSignatureFunction(param_types, return_type), idx
-    assert False
+        return TypeSignatureFunction(param_types, return_type, left_arity), idx
+    raise ParseException(f"Unexpected token in type: {curr}")
 
 
 def parse_expression(tokens: List[Token]) -> Tuple[Expression, int]:
+    """Parses a sequence of atoms. Which atom is applied to which is decided later,
+    by the ubiquefix resolution, because it depends on the shapes of the names."""
     idx = 0
     parts: List[Expression] = []
-    while not isinstance(tokens[idx], RightParenthesis) and not isinstance(tokens[idx], Semicolon):
+    while idx < len(tokens) and not isinstance(tokens[idx], (RightParenthesis, Semicolon)):
         curr = tokens[idx]
-        if isinstance(curr, StringConstant):
-            idx += 1
+        idx += 1
+        if isinstance(curr, (StringConstant, IntegerConstant, BoolConstant)):
             parts.append(PrimitiveExpression(curr.value))
-            continue
-        if isinstance(curr, IntegerConstant):
-            idx += 1
-            parts.append(PrimitiveExpression(curr.value))
-            continue
-        if isinstance(curr, BoolConstant):
-            idx += 1
-            parts.append(PrimitiveExpression(curr.value))
-            continue
-        if isinstance(curr, NoneConstant):
-            idx += 1
+        elif isinstance(curr, NoneConstant):
             parts.append(PrimitiveExpression(None))
-            continue
-        if isinstance(curr, LeftParenthesis):
-            idx += 1
+        elif isinstance(curr, LeftParenthesis):
             exp, progress = parse_expression(tokens[idx:])
             idx += progress
-            assert isinstance(tokens[idx], RightParenthesis)
+            if idx >= len(tokens) or not isinstance(tokens[idx], RightParenthesis):
+                raise ParseException("Missing closing parenthesis.")
             idx += 1
-            parts.append(exp)
-            continue
-        if isinstance(curr, Name):
-            idx += 1
+            parts.append(Parenthesized(exp))
+        elif isinstance(curr, Name):
             parts.append(Variable(curr.value))
-            continue
-        assert False
+        else:
+            raise ParseException(f"Unexpected token in expression: {curr}")
+    if len(parts) == 0:
+        raise ParseException("Empty expression.")
     if len(parts) == 1:
         return parts[0], idx
-    else:
-        return Call(parts[0], parts[1:]), idx
+    return Juxtaposition(parts), idx
 
 
 def parse_typed_name(tokens: List[Token]) -> Tuple[str, TypeSignature, int]:
@@ -121,9 +128,18 @@ def parse_definition(tokens: List[Token]) -> Tuple[str, Definition, int]:
     idx = 0
     def_name, def_type, progress = parse_typed_name(tokens[idx:])
     idx += progress
-    params = []
-    param_types = []
+    params: List[str] = []
+    param_types: List[TypeSignature] = []
+    left_arity = 0
+    has_hole = False
     while not isinstance(tokens[idx], Assignment):
+        if isinstance(tokens[idx], Hole):
+            if has_hole:
+                raise ParseException(f"Only one _ allowed in the definition of {def_name}.")
+            has_hole = True
+            left_arity = len(params)
+            idx += 1
+            continue
         param_name, param_type, progress = parse_typed_name(tokens[idx:])
         params.append(param_name)
         param_types.append(param_type)
@@ -149,10 +165,12 @@ def parse_definition(tokens: List[Token]) -> Tuple[str, Definition, int]:
         idx += 1
 
     if len(params) == 0:
+        if has_hole:
+            raise ParseException(f"{def_name} has a _ but no parameters.")
         return def_name, Constant(sub_definitions, expression, def_type), idx
     else:
-        return def_name, CompoundFunction(sub_definitions, TypeSignatureFunction(param_types, def_type), params,
-                                          expression), idx
+        return def_name, CompoundFunction(sub_definitions, TypeSignatureFunction(param_types, def_type, left_arity),
+                                          params, expression), idx
 
 
 def parse_struct_definition(tokens: List[Token]) -> Tuple[str, Struct, int]:

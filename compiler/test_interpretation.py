@@ -1,13 +1,41 @@
+import contextlib
+import io
+import os
 import unittest
+from typing import Any
 
 from .augmenting import augment
-from .built_ins import default_environment
-from .expressions import Call, PrimitiveExpression, Variable, Constant
-from .interpreting import evaluate, definitions_to_expressions
-from .lexing import Name, Colon, Assignment, Semicolon, lex
+from .expressions import PrimitiveExpression, Variable, Constant, Juxtaposition, Parenthesized, Call, PartialCall
+from .lexing import Name, Colon, Assignment, Semicolon, lex, Hole
 from .parsing import parse_type, parse_expression, parse
-from .type_checking import check_types, TypeCheckException
+from .running import run_source
+from .type_checking import TypeCheckException
 from .type_signatures import TypeSignaturePrimitive, TypeSignatureFunction, BuiltInPrimitiveType
+from .ubiquefix import check_types, check_expression, UbiquefixException
+
+INTEGER = TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)
+
+INT_LIST = """
+IntListElem := struct head:Integer tail:IntList
+IntList := union None | IntListElem
+oneTwoThree:IntList = IntListElem 1 (IntListElem 2 (IntListElem 3 none))
+square:Integer x:Integer = x * x
+squared:Integer x:Integer _ = x * x
+map:IntList xs:IntList _ f:(Integer -> Integer) = ifElse (xs == none) none (IntListElem (f (IntListElem.head xs)) ((IntListElem.tail xs) map f))
+sum:Integer xs:IntList _ = ifElse (xs == none) 0 ((IntListElem.head xs) + ((IntListElem.tail xs) sum))
+"""
+
+
+def value(x: Any) -> PrimitiveExpression:
+    return PrimitiveExpression(x)
+
+
+def resolved(source: str, expression: str) -> str:
+    """Shows how an expression is resolved, e.g. `[plus 1 2]` for a call."""
+    from .ubiquefix import describe
+    user_definitions, type_aliases = parse(lex(augment(source))) if source else ({}, {})
+    exp, _ = parse_expression(lex(augment(expression)))
+    return describe(check_expression(exp, user_definitions, type_aliases).exp)
 
 
 class TestBehagolit(unittest.TestCase):
@@ -28,6 +56,9 @@ class TestBehagolit(unittest.TestCase):
             Semicolon(),
         ], tokens)
 
+    def test_lex_hole(self) -> None:
+        self.assertEqual([Name("a"), Hole(), Name("_b"), Semicolon()], lex(augment("a _ _b")))
+
     def test_parse_plain_type(self) -> None:
         self.assertEqual((TypeSignaturePrimitive(BuiltInPrimitiveType.NONE), 1), parse_type(lex(augment("None"))))
 
@@ -47,27 +78,28 @@ class TestBehagolit(unittest.TestCase):
                                                 return_type=TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)), 11),
                          parse_type(lex(augment("(String, (String -> Boolean) -> Integer))"))))
 
+    def test_parse_directional_function_type(self) -> None:
+        sig, _ = parse_type(lex(augment("(Integer _ Integer -> Integer)")))
+        assert isinstance(sig, TypeSignatureFunction)
+        self.assertEqual(TypeSignatureFunction([INTEGER, INTEGER], INTEGER), sig)
+        self.assertEqual(1, sig.left_arity)
+        postfix, _ = parse_type(lex(augment("(Integer _ -> Integer)")))
+        assert isinstance(postfix, TypeSignatureFunction)
+        self.assertEqual(1, postfix.left_arity)
+
     def test_parse_plain_expression(self) -> None:
         self.assertEqual(
-            (Call(Variable("plus"), [PrimitiveExpression(1), PrimitiveExpression(2)]), 3),
+            (Juxtaposition([Variable("plus"), value(1), value(2)]), 3),
             parse_expression(lex(augment("plus 1 2"))))
 
     def test_parse_parenthesised_expression(self) -> None:
         self.assertEqual(
-            (Call(
-                Variable("plus"), [
-                    Call(Variable("minus"), [PrimitiveExpression(3), PrimitiveExpression(2)]),
-                    Call(Variable("multiply"), [PrimitiveExpression(4), PrimitiveExpression(5)])]),
+            (Juxtaposition([
+                Variable("plus"),
+                Parenthesized(Juxtaposition([Variable("minus"), value(3), value(2)])),
+                Parenthesized(Juxtaposition([Variable("multiply"), value(4), value(5)]))]),
              11),
             parse_expression(lex(augment("plus (minus 3 2) (multiply 4 5)"))))
-
-    def test_evaluate_simple_expression(self) -> None:
-        exp, _ = parse_expression(lex(augment("plus 1 2")))
-        self.assertEqual(PrimitiveExpression(3), evaluate(definitions_to_expressions(default_environment()), exp))
-
-    def test_evaluate_nested_expression(self) -> None:
-        exp, _ = parse_expression(lex(augment("intToStr (plus (plus 1 1) (plus 1 (plus 1 1)))")))
-        self.assertEqual(PrimitiveExpression("5"), evaluate(definitions_to_expressions(default_environment()), exp))
 
     def test_parse_definition(self) -> None:
         definitions, _ = parse(lex(augment("a:Integer = 1")))
@@ -75,110 +107,56 @@ class TestBehagolit(unittest.TestCase):
                                         type_sig=TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER),
                                         sub_definitions={})}, definitions)
 
+    def test_parse_infix_definition(self) -> None:
+        definitions, _ = parse(lex(augment("plus2:Integer a:Integer _ b:Integer = a + b")))
+        sig = definitions["plus2"].type_sig  # type: ignore[attr-defined]
+        self.assertEqual(1, sig.left_arity)
+
+    def test_evaluate_simple_expression(self) -> None:
+        self.assertEqual(value(3), run_source("", "plus 1 2"))
+
+    def test_evaluate_nested_expression(self) -> None:
+        self.assertEqual(value("5"), run_source("", "intToStr (plus (plus 1 1) (plus 1 (plus 1 1)))"))
+
     def test_with_definitions(self) -> None:
-        exp, _ = parse_expression(lex(augment("plus a (identity b)")))
-        user_definitions, type_aliases = parse(
-            lex(augment("a:Integer = 1\nb:Integer=c\nc:Integer=2\nidentity:Integer x:Integer=x")))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(3), evaluate(env, exp))
+        source = "a:Integer = 1\nb:Integer=c\nc:Integer=2\nidentity:Integer x:Integer=x"
+        self.assertEqual(value(3), run_source(source, "plus a (identity b)"))
 
     def test_variable(self) -> None:
-        source = "fourteen:Integer = plus 10 4"
-        exp, _ = parse_expression(lex(augment("intToStr fourteen")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression("14"), evaluate(env, exp))
+        self.assertEqual(value("14"), run_source("fourteen:Integer = plus 10 4", "intToStr fourteen"))
 
     def test_higher_order_functions(self) -> None:
         source = """
 apply:Integer f:(Integer->Integer) v:Integer = f v
 square:Integer x:Integer = multiply x x
 """
-        exp, _ = parse_expression(lex(augment("apply square 3")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(9), evaluate(env, exp))
+        self.assertEqual(value(9), run_source(source, "apply square 3"))
 
     def test_scope(self) -> None:
         source = "y:Integer = plusTwo 40\n    plusTwo:Integer x:Integer = plus x two\n        two:Integer = 2"
-        exp, _ = parse_expression(lex(augment("y")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(42), evaluate(env, exp))
+        self.assertEqual(value(42), run_source(source, "y"))
 
     def test_first_expression_with_parentheses(self) -> None:
-        exp, _ = parse_expression(lex(augment("(plus) 40 2")))
-        env = definitions_to_expressions(default_environment())
-        self.assertEqual(PrimitiveExpression(42), evaluate(env, exp))
+        self.assertEqual(value(42), run_source("", "(plus) 40 2"))
 
     def test_expression_starting_with_parentheses_and_returning_function(self) -> None:
         source = """
 foo:(Integer -> Integer) x:Integer = helper
     helper:Integer y:Integer = plus x y
         """
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        exp, _ = parse_expression(lex(augment("(foo 40) 2")))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(42), evaluate(env, exp))
+        self.assertEqual(value(42), run_source(source, "(foo 40) 2"))
+        self.assertEqual(value(42), run_source(source, "foo 40 2"))
 
-    @unittest.skip("not yet implemented")
     def test_partial_application_transformation(self) -> None:
-        source = "a:Integer = (plus 40) 2"
-        exp, _ = parse_expression(lex(augment("a")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(42), evaluate(env, exp))
-
-    @unittest.skip("not yet implemented")
-    def test_ubiquefix_chain_transformation(self) -> None:
-        source = """
-input: str
-split_lines: str -> List[str]
-map: List[a] -> (a -> b) -> List[b]
-strToInt: str -> int
-square: int -> int
-sum: List[int] -> int
-result:Integer = input split_lines map strToInt map square sum
-"""
-        exp, _ = parse_expression(lex(augment("result")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(1234), evaluate(env, exp))
+        self.assertEqual(value(42), run_source("a:Integer = (plus 40) 2", "a"))
 
     def test_struct(self) -> None:
-        source = "Foo := struct x:Integer y:Boolean"
-        exp, _ = parse_expression(lex(augment("Foo.y (Foo 42 true)")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(True), evaluate(env, exp))
+        self.assertEqual(value(True), run_source("Foo := struct x:Integer y:Boolean", "Foo.y (Foo 42 true)"))
 
     def test_union(self) -> None:
-        source = "Foo := union Boolean | Integer\nf:Foo = 42"
-        exp, _ = parse_expression(lex(augment("equal f 42")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression(True), evaluate(env, exp))
+        self.assertEqual(value(True), run_source("Foo := union Boolean | Integer\nf:Foo = 42", "equal f 42"))
 
     def test_more_complex_higher_order_functions(self) -> None:
-        # todo: currently fails because IntListElem != IntList, i.e., implement union type checks
         source = """
 main:None = printLine message
 message:String = concat "Hello, world!" (concat "\\n" answerSentence)
@@ -200,22 +178,14 @@ sum:Integer xs:IntList = foldr plus 0 xs
 foldr:Integer f:(Integer, Integer -> Integer) acc:Integer xs:IntList = ifElse (equal xs none) acc (f (IntListElem.head xs) (foldr f acc (IntListElem.tail xs)))
 map:IntList xs:IntList f:(Integer -> Integer) = ifElse (equal xs none) none (IntListElem (f (IntListElem.head xs)) (map (IntListElem.tail xs) f))
 square:Integer x:Integer = multiply x x"""
-        exp, _ = parse_expression(lex(augment("message")))
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
-        check_types(definitions, type_aliases)
-        env = definitions_to_expressions(definitions)
-        self.assertEqual(PrimitiveExpression("Hello, world!\nThe answer is: 42"), evaluate(env, exp))
+        self.assertEqual(value("Hello, world!\nThe answer is: 42"), run_source(source, "message"))
 
     def test_type_error_wrong_definition_tfype(self) -> None:
-        source = "foo:Integer = \"hi\""
-        definitions, type_aliases = parse(lex(augment(source)))
+        definitions, type_aliases = parse(lex(augment("foo:Integer = \"hi\"")))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_wrong_literal_argument_type(self) -> None:
-        source = "foo:Integer = plus 1 true"
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
+        definitions, type_aliases = parse(lex(augment("foo:Integer = plus 1 true")))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_wrong_definition_argument_type(self) -> None:
@@ -224,13 +194,218 @@ square:Integer x:Integer = multiply x x"""
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_wrong_number_or_arguments(self) -> None:
-        source = "foo:Integer = plus 1"
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
+        definitions, type_aliases = parse(lex(augment("foo:Integer = plus 1")))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
 
     def test_type_error_compound_function(self) -> None:
-        source = "foo:Integer x:String = plus 1 x"
-        user_definitions, type_aliases = parse(lex(augment(source)))
-        definitions = default_environment() | user_definitions
+        definitions, type_aliases = parse(lex(augment("foo:Integer x:String = plus 1 x")))
         self.assertRaises(TypeCheckException, check_types, definitions, type_aliases)
+
+    # Ubiquefix notation: functions declare which parameters they take from the left.
+
+    def test_infix_operators(self) -> None:
+        self.assertEqual(value(3), run_source("", "1 + 2"))
+        self.assertEqual(value(True), run_source("", "1 < 2"))
+
+    def test_no_operator_precedence(self) -> None:
+        # Strictly left to right. Use parentheses for anything else.
+        self.assertEqual(value(9), run_source("", "1 + 2 * 3"))
+        self.assertEqual(value(7), run_source("", "1 + (2 * 3)"))
+
+    def test_user_defined_infix_and_postfix(self) -> None:
+        source = "plus2:Integer a:Integer _ b:Integer = a + b\nsquared:Integer x:Integer _ = x * x"
+        self.assertEqual(value(42), run_source(source, "40 plus2 2"))
+        self.assertEqual(value(16), run_source(source, "2 squared squared"))
+        self.assertEqual(value(25), run_source(source, "2 plus2 3 squared"))
+
+    def test_two_left_parameters(self) -> None:
+        source = "minus2:Integer a:Integer b:Integer _ = a - b"
+        self.assertEqual(value(3), run_source(source, "5 2 minus2"))
+        self.assertEqual("[minus2 5 2]", resolved(source, "5 2 minus2"))
+
+    def test_pipeline(self) -> None:
+        self.assertEqual(value(14), run_source(INT_LIST, "oneTwoThree map square sum"))
+        self.assertEqual(value(98), run_source(INT_LIST, "oneTwoThree map square map square sum"))
+        self.assertEqual("[sum [map [map oneTwoThree square] square]]",
+                         resolved(INT_LIST, "oneTwoThree map square map square sum"))
+
+    def test_function_argument_is_not_applied(self) -> None:
+        # A waiting function takes the next atom as a whole, so `square` is passed, not called with `sum`.
+        self.assertEqual("[sum [map oneTwoThree square]]", resolved(INT_LIST, "oneTwoThree map square sum"))
+
+    def test_waiting_function_takes_operators_as_arguments(self) -> None:
+        # A waiting function takes the next atom, whatever its shape. So operators can be passed bare.
+        self.assertEqual(value(14), run_source(INT_LIST, "oneTwoThree map squared sum"))
+        self.assertEqual("[sum [map oneTwoThree squared]]", resolved(INT_LIST, "oneTwoThree map squared sum"))
+        self.assertEqual(value(14), run_source(INT_LIST, "oneTwoThree map (squared) sum"))
+        source = "foldr:Integer f:(Integer, Integer -> Integer) acc:Integer xs:Integer = f xs acc"
+        self.assertEqual(value(3), run_source(source, "foldr + 1 2"))
+        self.assertEqual(value(3), run_source(source, "foldr (+) 1 2"))
+
+    def test_infix_parameter_passed_on_bare(self) -> None:
+        source = INT_LIST + """
+fold:Integer xs:IntList _ f:(Integer _ Integer -> Integer) acc:Integer = ifElse (xs == none) acc ((IntListElem.tail xs) fold f (acc f (IntListElem.head xs)))
+"""
+        self.assertEqual(value(6), run_source(source, "oneTwoThree fold * 1"))
+        self.assertEqual(value(-6), run_source(source, "oneTwoThree fold - 0"))
+
+    def test_parenthesized_name_is_prefix(self) -> None:
+        self.assertEqual(value(3), run_source("", "(+) 1 2"))
+        self.assertEqual(value(9), run_source(INT_LIST, "(squared) 3"))
+
+    def test_function_passed_to_the_left(self) -> None:
+        source = """
+inc:Integer x:Integer = x + 1
+twice:Integer x:Integer = x * 2
+fwdCompose:(Integer -> Integer) f:(Integer -> Integer) _ g:(Integer -> Integer) = composition
+    composition:Integer x:Integer = g (f x)
+applyTo3:Integer f:(Integer -> Integer) _ = f 3
+"""
+        # A prefix function at the start would wait for an argument, so `|>` passes it on.
+        self.assertRaises(TypeCheckException, run_source, source, "inc fwdCompose twice 3")
+        self.assertRaises(TypeCheckException, run_source, source, "((inc) fwdCompose twice) 3")
+        self.assertEqual(value(8), run_source(source, "(inc |> fwdCompose twice) 3"))
+        self.assertEqual(value(7), run_source(source, "(twice |> fwdCompose inc) 3"))
+        self.assertEqual(value(4), run_source(source, "inc |> applyTo3"))
+
+    def test_types_never_choose_the_direction(self) -> None:
+        # The original idea of ubiquefix would let `f g` mean `g f` if only that type checks.
+        # Now the shape decides: `g` is prefix, so it is an argument of `f` here, which is a type error.
+        source = """
+f:Integer x:Integer = x + 1
+g:Integer h:(Integer -> Integer) = h 41
+gPostfix:Integer h:(Integer -> Integer) _ = h 41
+"""
+        self.assertEqual(value(42), run_source(source, "g f"))
+        self.assertRaises(TypeCheckException, run_source, source, "f g")
+        self.assertRaises(TypeCheckException, run_source, source, "f gPostfix")
+        self.assertEqual(value(42), run_source(source, "f |> gPostfix"))
+
+    def test_function_typed_parameter_with_shape(self) -> None:
+        source = """
+applyInfix:Integer f:(Integer _ Integer -> Integer) = 40 f 2
+applyPrefix:Integer f:(Integer, Integer -> Integer) = f 40 2
+"""
+        self.assertEqual(value(42), run_source(source, "applyInfix (+)"))
+        self.assertEqual(value(42), run_source(source, "applyInfix plus"))
+        self.assertEqual(value(42), run_source(source, "applyPrefix (+)"))
+
+    def test_left_section(self) -> None:
+        # The left parameter stays open, so `- 1` is a postfix function.
+        source = "decrement:(Integer _ -> Integer) = - 1"
+        self.assertEqual(value(41), run_source(source, "42 decrement"))
+        self.assertEqual(value(41), run_source("", "42 (- 1)"))
+        self.assertEqual("{#1 -> [- #1 1]}", resolved("", "- 1"))
+
+    def test_section_with_a_chain(self) -> None:
+        # Missing left arguments become parameters of the whole expression, not only of the first operator.
+        self.assertEqual("{#1 -> [== [% #1 3] 0]}", resolved("", "% 3 == 0"))
+        self.assertEqual(value(True), run_source("", "9 (% 3 == 0)"))
+        self.assertEqual(value(15), run_source("", "7 (* 2 + 1)"))
+        source = INT_LIST + """
+filter:IntList xs:IntList _ p:(Integer -> Boolean) = ifElse (xs == none) none (ifElse (p x) (IntListElem x rest) rest)
+    x:Integer = IntListElem.head xs
+    rest:IntList = (IntListElem.tail xs) filter p
+sumOfSquares:(IntList _ -> Integer) = map square sum
+"""
+        self.assertEqual(value(4), run_source(source, "oneTwoThree filter (% 2 == 0) map square sum"))
+        self.assertEqual(value(14), run_source(source, "oneTwoThree sumOfSquares"))
+        self.assertEqual(value(14), run_source(source, "oneTwoThree (map square sum)"))
+        # Sections can use parameters of the enclosing function.
+        source += "countMultiples:Integer xs:IntList _ d:Integer = xs filter (% d == 0) map (* 0 + 1) sum\n"
+        self.assertEqual(value(1), run_source(source, "oneTwoThree countMultiples 2"))
+        self.assertEqual(value(3), run_source(source, "oneTwoThree countMultiples 1"))
+        self.assertEqual(value(2), run_source(source, "oneTwoThree filter (== 2) sum"))
+        # Nested sections have their own parameters.
+        self.assertEqual(value(12), run_source(source, "oneTwoThree (map (* 2 + 1) map (- 1) sum)"))
+
+    def test_left_associative(self) -> None:
+        self.assertEqual(value(5), run_source("", "10 - 3 - 2"))
+        self.assertEqual(value(2), run_source("", "100 / 10 / 5"))
+
+    def test_pipe(self) -> None:
+        source = INT_LIST + "add:Integer a:Integer b:Integer = a + b\n"
+        # `|>` passes everything on its left as the first argument of the function on its right.
+        self.assertEqual(value("14"), run_source(source, "oneTwoThree map square sum |> intToStr"))
+        self.assertEqual("[intToStr [sum [map oneTwoThree square]]]",
+                         resolved(source, "oneTwoThree map square sum |> intToStr"))
+        self.assertEqual(value(16), run_source(source, "oneTwoThree map square sum |> add 2"))
+        self.assertEqual(value("16"), run_source(source, "oneTwoThree sum |> add 10 |> intToStr"))
+        # Operators lose their fixity behind `|>`, like in parentheses.
+        self.assertEqual(value(14), run_source(source, "oneTwoThree |> map square |> sum"))
+        self.assertRaises(UbiquefixException, run_source, source, "|> intToStr")
+        self.assertRaises(UbiquefixException, run_source, source, "1 |>")
+        self.assertRaises(UbiquefixException, run_source, source, "1 |> 2")
+
+    def test_right_section(self) -> None:
+        source = "subtractFromTen:(Integer -> Integer) = 10 -"
+        self.assertEqual(value(7), run_source(source, "subtractFromTen 3"))
+        self.assertEqual(value(7), run_source("", "(10 -) 3"))
+
+    def test_partial_application_in_pipeline(self) -> None:
+        source = INT_LIST + "squareAll:(IntList _ -> IntList) = map square\n"
+        self.assertEqual(value(14), run_source(source, "oneTwoThree squareAll sum"))
+        self.assertEqual(value(14), run_source(INT_LIST, "oneTwoThree (map square) sum"))
+        self.assertRaises(TypeCheckException, run_source, INT_LIST, "oneTwoThree map (map square) sum")
+
+    def test_three_parameters_partial(self) -> None:
+        source = "f:Integer a:Integer _ b:Integer c:Integer = (a * 100) + (b * 10) + c"
+        self.assertEqual(value(123), run_source(source, "1 f 2 3"))
+        self.assertEqual(value(123), run_source(source, "(1 f 2) 3"))
+        self.assertEqual(value(123), run_source(source, "1 (f 2 3)"))
+        self.assertEqual("[f 1 2 ?]", resolved(source, "1 f 2"))
+        self.assertEqual("{#1 -> [f #1 2 3]}", resolved(source, "f 2 3"))
+
+    def test_leftover_values_are_an_error(self) -> None:
+        self.assertRaises(UbiquefixException, run_source, "", "1 2")
+        self.assertRaises(UbiquefixException, run_source, "", "plus 1 2 3")
+
+    def test_infix_definition_used_in_its_own_body(self) -> None:
+        self.assertEqual(value(6), run_source(INT_LIST, "oneTwoThree sum"))
+
+    def test_different_unions_are_not_compatible(self) -> None:
+        source = """
+IntListElem := struct head:Integer tail:IntList
+IntList := union None | IntListElem
+StrListElem := struct head:String tail:StrList
+StrList := union None | StrListElem
+ints:IntList = IntListElem 1 none
+strLength:Integer xs:StrList = 0
+"""
+        self.assertRaises(TypeCheckException, run_source, source, "strLength ints")
+        self.assertEqual(value(0), run_source(source, "strLength none"))
+
+    def test_logical_operators(self) -> None:
+        self.assertEqual(value(True), run_source("", "true and (not false)"))
+        self.assertEqual(value(False), run_source("", "false or false"))
+        self.assertEqual(value(True), run_source("", "1 < 2 and true"))
+        self.assertRaises(TypeCheckException, run_source, "", "1 and true")
+
+    def test_main(self) -> None:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(value(None), run_source('main:None = printLine "hi"'))
+        self.assertEqual("hi\n", output.getvalue())
+
+    def test_examples(self) -> None:
+        examples_dir = os.path.join(os.path.dirname(__file__), "..", "examples")
+        expected = {
+            "sum_of_squares.bhg": "30\n",
+            "fizzbuzz.bhg": "1, 2, Fizz, 4, Buzz, Fizz, 7, 8, Fizz, Buzz, 11, Fizz, 13, 14, FizzBuzz\n",
+        }
+        self.assertEqual(set(expected), {f for f in os.listdir(examples_dir) if f.endswith(".bhg")})
+        for file_name, expected_output in expected.items():
+            with open(os.path.join(examples_dir, file_name), encoding="utf-8") as file:
+                source = file.read()
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                run_source(source)
+            self.assertEqual(expected_output, output.getvalue(), file_name)
+
+    def test_resolved_structure(self) -> None:
+        self.assertIsInstance(check_expression(parse_expression(lex(augment("1 +")))[0], {}, {}).exp, PartialCall)
+        self.assertIsInstance(check_expression(parse_expression(lex(augment("1 + 2")))[0], {}, {}).exp, Call)
+
+
+if __name__ == '__main__':
+    unittest.main()

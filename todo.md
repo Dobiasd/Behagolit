@@ -1,17 +1,19 @@
 # todo
 
-- try having bilateral currying (fill parameter cavities from whatever side is convenient), with needing to declare the direction explicitly, or is a partial application with named arguments and pipe syntax just best? https://www.reddit.com/r/ProgrammingLanguages/comments/1f2jofh/idea_ubiquefix_functioncall_syntax_prefix_infix/
-- partial application
-- support uniqefix notation
+- generics (type variables), and decide how ubiquefix resolution treats a result typed with an unresolved type variable
+- lazy evaluation (the interpreter is eager, except for `ifElse`)
+- check side effects in types (e.g., `main:None [IO]`)
+- unions: sound narrowing (pattern matching) instead of the current loose check (a union can be passed where an option is expected)
+- error messages with line numbers
+- xor
+- avoid operator precedence completely: currently `1 + 2 * 3` is evaluated strictly left to right (= 9). Should mixing different operators without parentheses be a compile error instead?
+- describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - unions with non-plain options
 - support list literals
-- adjust Ubiquefix.md to current syntax
 - type aliases?
 - automatic toString for every custom type?
-- show code example in readme
 - traits/interfaces
 - enforce elm architecture?
-- describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - stack based programming vergleichen (joy und cat)
 - concatenative programming vergleichen: https://github.com/factor/factor/
 - tailrec annotation that fails compilation of the function is not tail recursive?
@@ -21,7 +23,6 @@
 - math number types as types, natural, whole, real, rational, irrational
 - syntax highlighting bauen
 - online playground bauen
-- avoid operator precedence completely in arithmetric expressions, force the user to use parentheses or so
 - mark functions as pure/state_depending/idempotent_state_changing/non_idempotent_state_changing etc., perhaps
   automatically -> thread safety becomes type safety
 - support extensible records (structural typing for structs)?
@@ -35,7 +36,6 @@
 - "bei compiler-errors den ganzen zweig vom AST als errorhaft markieren. Weitere Errors nur außerhalb davon anzeigen."
   geht das?
 - using-statement wie in c#, zumindest wenns mit GC sein soll. geht das?
-- logical operators as words, and, or, xor
 - Seiteneffekte in Funktionen müssen markiert sein. (Pascal hatte ja schon function vs procedure.) Globales lesen aber
   anders als globales setzen und beides? Kann compiler das selbst erkennen?
   Sowas? https://www.stephendiehl.com/posts/exotic03.html
