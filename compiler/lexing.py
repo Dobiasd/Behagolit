@@ -96,6 +96,11 @@ class VerticalBar(Token):
 
 
 @dataclass(frozen=True)
+class Bang(Token):
+    """`!`, followed by the effects of a function, e.g. `(String -> None ! IO)`."""
+
+
+@dataclass(frozen=True)
 class Hole(Token):
     """A lone `_`, marking the position of the function name among its parameters."""
 
@@ -121,12 +126,12 @@ TOKEN_PATTERN = re.compile(r"""
   | (?P<string>"(?:[^"\\]|\\.)*")
   | (?P<integer>\d+)
   | (?P<word>[A-Za-z_][A-Za-z0-9_.]*)
-  | (?P<symbol>\|>|->|:=|==|[-+*/%<>()\[\],:=|])
+  | (?P<symbol>\|>|->|:=|==|[-+*/%<>()\[\],:=|!])
 """, re.VERBOSE)
 
 SYMBOLS: Dict[str, Callable[..., Token]] = {
     "(": LeftParenthesis, ")": RightParenthesis, "[": LeftBracket, "]": RightBracket,
-    ",": Comma, ":": Colon, "=": Assignment, ":=": ColonEqual,
+    ",": Comma, ":": Colon, "=": Assignment, ":=": ColonEqual, "!": Bang,
     "->": Arrow, "|": VerticalBar,
 }
 

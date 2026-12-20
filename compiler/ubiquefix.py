@@ -33,7 +33,7 @@ Types never choose between parses. They only provide the shape of values that ar
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Dict, FrozenSet, List, Optional, Sequence
+from typing import Dict, FrozenSet, List, Optional, Sequence, Set
 
 from .built_ins import built_in_types
 from .errors import TypeCheckException, UbiquefixException, BehagolitError
@@ -49,6 +49,8 @@ class ScopeEntry:
     # The type variables that get fresh flexible variables on each use (empty for parameters,
     # whose type variables belong to the enclosing definition).
     generic: FrozenSet[str] = frozenset()
+    # Effects of evaluating it (only for effectful constants).
+    effects: FrozenSet[str] = frozenset()
 
 
 Scope = Dict[str, ScopeEntry]
@@ -64,6 +66,8 @@ class Typed:
     # and an explanation of a surprising type, e.g., why an expression is a function.
     source: Optional[str] = None
     note: Optional[str] = None
+    # Effects that happen when the expression is evaluated.
+    effects: FrozenSet[str] = frozenset()
 
     def shown(self) -> str:
         return self.source or describe(self.exp)
@@ -128,6 +132,7 @@ class ExpressionResolver:
         self.piped: Optional[Typed] = None
         self.placeholders: List[Typed] = []
         self.section_operator: Optional[str] = None
+        self.effects: Set[str] = set()
 
     def resolve(self, atoms: Sequence[Expression]) -> Typed:
         if len(atoms) == 1 and not is_pipe(atoms[0]):
@@ -137,6 +142,7 @@ class ExpressionResolver:
                 self.start_pipe(atoms)
                 continue
             typed = resolve_atom(atom, self.scope, self.types)
+            self.effects |= typed.effects
             if self.piped is not None:
                 self.continue_pipe(typed)
             elif self.head is not None:
@@ -147,11 +153,13 @@ class ExpressionResolver:
             raise UbiquefixException(f"`{PIPE}` needs a function on its right.")
         result = self.single_value(atoms)
         if not self.placeholders:
-            return result
+            return replace(result, effects=frozenset(self.effects))
         params = [p.exp.name for p in self.placeholders if isinstance(p.exp, Variable)]
         missing = "its left argument" if len(params) == 1 else f"{len(params)} left arguments"
+        # The effects happen when the section is called, not when it is created.
         return Typed(Section(params, result.exp),
-                     TypeSignatureFunction([p.type_sig for p in self.placeholders], result.type_sig, len(params)),
+                     TypeSignatureFunction([p.type_sig for p in self.placeholders], result.type_sig, len(params),
+                                           frozenset(self.effects)),
                      describe(Juxtaposition(atoms)),
                      f"It is a function, because `{self.section_operator}` is missing {missing}")
 
@@ -234,6 +242,7 @@ class ExpressionResolver:
             self.finish(head)
 
     def finish(self, pending: Pending) -> None:
+        self.effects |= pending.function_type.effects
         args = pending.left + pending.right
         call = Call(pending.function.exp, [arg.exp for arg in args])
         self.dispatch(Typed(call, pending.function_type.return_type, " ".join(pending.source)), is_result=True)
@@ -247,8 +256,8 @@ def to_value(pending: Pending) -> Typed:
     operands: List[Optional[Expression]] = [arg.exp for arg in pending.left + pending.right]
     open_params = sig.params[len(operands):]
     operands += [None] * len(open_params)
-    return Typed(PartialCall(pending.function.exp, operands), TypeSignatureFunction(open_params, sig.return_type),
-                 " ".join(pending.source))
+    return Typed(PartialCall(pending.function.exp, operands),
+                 TypeSignatureFunction(open_params, sig.return_type, effects=sig.effects), " ".join(pending.source))
 
 
 def is_pipe(atom: Expression) -> bool:
@@ -262,7 +271,7 @@ def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
         entry = scope.get(atom.name)
         if entry is None:
             raise TypeCheckException(f"Unknown name `{atom.name}`.")
-        return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name)
+        return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name, effects=entry.effects)
     if isinstance(atom, Parenthesized):
         inner = resolve_expression(atom.inner, scope, types)
         sig = types.resolve(inner.type_sig)
@@ -282,6 +291,19 @@ def definition_type(definition: Definition) -> TypeSignature:
     return definition.type_sig
 
 
+def definition_effects(definition: Definition) -> FrozenSet[str]:
+    """The effects of evaluating a definition (not of calling it)."""
+    return definition.effects if isinstance(definition, Constant) else frozenset()
+
+
+def declared_effects(definition: Definition) -> FrozenSet[str]:
+    """The effects the body of a definition may have."""
+    if isinstance(definition, Constant):
+        return definition.effects
+    assert isinstance(definition, (CompoundFunction, PrimitiveFunction))
+    return definition.type_sig.effects
+
+
 def resolve_definition(name: str, definition: Definition, scope: Scope, types: TypeContext,
                        rigid: FrozenSet[str] = frozenset()) -> Definition:
     """Resolves the body of a definition (and its sub-definitions) and checks its type.
@@ -297,7 +319,8 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
                             for param, param_type in zip(definition.parameters, definition.type_sig.params)}
         for sub_name, sub in definition.sub_definitions.items():
             sub_type = definition_type(sub)
-            inner_scope[sub_name] = ScopeEntry(sub_type, frozenset(type_variables(sub_type) - rigid))
+            inner_scope[sub_name] = ScopeEntry(sub_type, frozenset(type_variables(sub_type) - rigid),
+                                               definition_effects(sub))
         sub_definitions = {sub_name: resolve_definition(sub_name, sub, inner_scope, types, rigid)
                            for sub_name, sub in definition.sub_definitions.items()}
         if isinstance(definition, Constant):
@@ -311,6 +334,11 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
             raise TypeCheckException(with_note(
                 f"`{name}` should be {types.show(expected)}, but `{resolved.shown()}` "
                 f"is {types.show(resolved.type_sig)}", resolved))
+        undeclared = resolved.effects - declared_effects(definition)
+        if undeclared:
+            effects = ", ".join(sorted(undeclared))
+            raise TypeCheckException(
+                f"`{name}` has the effect {effects}, but does not declare it. Add `! {effects}` after its type.")
     except BehagolitError as e:
         e.locate(definition.line or None, name)
         raise
@@ -320,9 +348,12 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
 
 
 def global_scope(definitions: Dict[str, Definition]) -> Scope:
-    types = built_in_types() | {name: definition_type(d) for name, d in definitions.items()}
-    # Every global definition is generic in all its type variables.
-    return {name: ScopeEntry(sig, frozenset(type_variables(sig))) for name, sig in types.items()}
+    """Every global definition is generic in all its type variables."""
+    scope = {name: ScopeEntry(sig, frozenset(type_variables(sig))) for name, sig in built_in_types().items()}
+    for name, definition in definitions.items():
+        sig = definition_type(definition)
+        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition))
+    return scope
 
 
 def check_types(definitions: Dict[str, Definition], type_definitions: TypeDefinitions,

@@ -32,18 +32,23 @@ Value = Union[None, bool, int, str, StructValue, Function]
 
 class Thunk:
     """A value that is computed when it's needed for the first time."""
-    __slots__ = ("compute", "value", "done")
+    __slots__ = ("compute", "value", "done", "memoize")
 
-    def __init__(self, compute: Optional[Callable[[], Value]], value: Value = None) -> None:
+    def __init__(self, compute: Optional[Callable[[], Value]], value: Value = None, memoize: bool = True) -> None:
         self.compute = compute
         self.value = value
         self.done = compute is None
+        # An effectful constant is evaluated each time it is used, so its effects happen each time.
+        self.memoize = memoize
 
     @staticmethod
     def of(value: Value) -> Thunk:
         return Thunk(None, value)
 
     def force(self) -> Value:
+        if not self.memoize:
+            assert self.compute is not None
+            return self.compute()
         if not self.done:
             if self.compute is None:
                 raise BehagolitError("A value depends on itself (infinite loop).")
@@ -139,7 +144,7 @@ def definition_thunk(definition: Definition, env: Environment) -> Thunk:
     if isinstance(definition, Constant):
         frame = Environment({}, env)
         bind_definitions(definition.sub_definitions, frame)
-        return Thunk(lambda: evaluate(definition.expression, frame))
+        return Thunk(lambda: evaluate(definition.expression, frame), memoize=not definition.effects)
     if isinstance(definition, CompoundFunction):
         return Thunk.of(Closure(definition.parameters, definition.body, definition.sub_definitions, env))
     if isinstance(definition, PrimitiveFunction):

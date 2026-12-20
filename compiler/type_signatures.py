@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
-from typing import Dict, List, Set, Tuple
+from typing import Dict, FrozenSet, List, Set, Tuple
 
 
 @dataclass(frozen=True)
@@ -36,9 +36,17 @@ class TypeSignatureFunction(TypeSignature):
     # It describes how a name is applied (its "shape"), not what the function is,
     # so it does not take part in type equality.
     left_arity: int = field(default=0, compare=False)
+    # Side effects that happen when the function is called, e.g. {"IO"}.
+    effects: FrozenSet[str] = frozenset()
 
 
 BUILT_IN_TYPES = ["Integer", "String", "Boolean", "None"]
+
+KNOWN_EFFECTS = ["IO"]
+
+
+def effects_to_str(effects: FrozenSet[str]) -> str:
+    return f" ! {', '.join(sorted(effects))}" if effects else ""
 
 
 def type_to_str(sig: TypeSignature) -> str:
@@ -50,7 +58,7 @@ def type_to_str(sig: TypeSignature) -> str:
         params = [type_to_str(p) for p in sig.params]
         left, right = ", ".join(params[:sig.left_arity]), ", ".join(params[sig.left_arity:])
         shown = f"{left} _ {right}".strip() if sig.left_arity > 0 else right
-        return f"({shown} -> {type_to_str(sig.return_type)})"
+        return f"({shown} -> {type_to_str(sig.return_type)}{effects_to_str(sig.effects)})"
     return str(sig)
 
 
@@ -73,7 +81,7 @@ def substitute(sig: TypeSignature, mapping: Dict[str, TypeSignature]) -> TypeSig
         return TypeSignaturePrimitive(sig.name, tuple(substitute(a, mapping) for a in sig.args))
     if isinstance(sig, TypeSignatureFunction):
         return TypeSignatureFunction([substitute(p, mapping) for p in sig.params],
-                                     substitute(sig.return_type, mapping), sig.left_arity)
+                                     substitute(sig.return_type, mapping), sig.left_arity, sig.effects)
     return sig
 
 

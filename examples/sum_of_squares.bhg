@@ -1,6 +1,6 @@
 # Sum of squares of a list, written as a left-to-right pipeline.
 # `upTo`, `map` and `sum` come from the prelude (compiler/prelude.bhg).
 
-main:None = 1 upTo 4 map square sum |> intToStr |> printLine
+main:None ! IO = 1 upTo 4 map square sum |> intToStr |> printLine
 
 square:Integer x:Integer = x * x

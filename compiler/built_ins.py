@@ -1,6 +1,6 @@
 """The built-in functions, implemented in Python."""
 
-from typing import Callable, Dict, List
+from typing import Callable, Dict, FrozenSet, List
 
 from .errors import BehagolitError
 from .expressions import PrimitiveFunction, Definition
@@ -12,6 +12,7 @@ STRING = TypeSignaturePrimitive("String")
 BOOLEAN = TypeSignaturePrimitive("Boolean")
 NONE = TypeSignaturePrimitive("None")
 A = TypeVariable("a")
+B = TypeVariable("b")
 
 
 def as_int(value: Value) -> int:
@@ -48,6 +49,11 @@ def if_else(condition: Thunk, then_value: Thunk, else_value: Thunk) -> Value:
     return then_value.force() if as_bool(condition.force()) else else_value.force()
 
 
+def then(first: Thunk, second: Thunk) -> Value:
+    first.force()
+    return second.force()
+
+
 def logical_and(a: Thunk, b: Thunk) -> Value:
     return as_bool(a.force()) and as_bool(b.force())
 
@@ -56,8 +62,9 @@ def logical_or(a: Thunk, b: Thunk) -> Value:
     return as_bool(a.force()) or as_bool(b.force())
 
 
-def fn(params: List[TypeSignature], ret: TypeSignature, left_arity: int = 0) -> TypeSignatureFunction:
-    return TypeSignatureFunction(params, ret, left_arity)
+def fn(params: List[TypeSignature], ret: TypeSignature, left_arity: int = 0,
+       effects: FrozenSet[str] = frozenset()) -> TypeSignatureFunction:
+    return TypeSignatureFunction(params, ret, left_arity, effects)
 
 
 def default_environment() -> Dict[str, Definition]:
@@ -75,7 +82,9 @@ def default_environment() -> Dict[str, Definition]:
     symbols = {"+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo", "<": "less", ">": "greater"}
 
     env: Dict[str, Definition] = {
-        "printLine": PrimitiveFunction({}, fn([STRING], NONE), ["message"], print_line),
+        "printLine": PrimitiveFunction({}, fn([STRING], NONE, effects=frozenset({"IO"})), ["message"], print_line),
+        # `a then b` evaluates `a` (for its effects), then `b`.
+        "then": PrimitiveFunction({}, fn([A, B], B, 1), ["first", "second"], then, lazy=True),
         "concat": PrimitiveFunction({}, fn([STRING, STRING], STRING), ["a", "b"],
                                     lambda a, b: as_str(a) + as_str(b)),
         "intToStr": PrimitiveFunction({}, fn([INTEGER], STRING), ["number"], lambda n: str(as_int(n))),

@@ -2,13 +2,13 @@ import contextlib
 import io
 import os
 import unittest
-from typing import Any
+from typing import Any, Optional
 
 from .expressions import PrimitiveExpression, Variable, Constant, Juxtaposition, Parenthesized, Call, PartialCall
 from .lexing import Name, Colon, Assignment, Semicolon, lex, Hole, ScopeOpen, ScopeClose
 from .parsing import parse_type, parse_expression, parse
 from .running import run_source, load
-from .errors import BehagolitError, TypeCheckException, UbiquefixException
+from .errors import BehagolitError, TypeCheckException, UbiquefixException, ParseException
 from .type_signatures import TypeSignaturePrimitive, TypeSignatureFunction
 from .ubiquefix import check_types, check_expression
 
@@ -156,7 +156,7 @@ foo:(Integer -> Integer) x:Integer = helper
 
     def test_more_complex_higher_order_functions(self) -> None:
         source = """
-main:None = printLine message
+main:None ! IO = printLine message
 message:String = concat "Hello, world!" (concat "\\n" answerSentence)
     answerSentence:String = tellFact "answer" theAnswer
         tellFact:String name:String value:String = concat "The " (concat name (concat " is: " value))
@@ -382,7 +382,7 @@ strLength:Integer xs:StrList = 0
     def test_main(self) -> None:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            self.assertEqual(value(None), run_source('main:None = printLine "hi"'))
+            self.assertEqual(value(None), run_source('main:None ! IO = printLine "hi"'))
         self.assertEqual("hi\n", output.getvalue())
 
     def test_examples(self) -> None:
@@ -411,7 +411,7 @@ strLength:Integer xs:StrList = 0
         self.assertEqual([Semicolon, ScopeOpen, Semicolon, ScopeClose, Semicolon],
                          [type(t) for t in tokens if isinstance(t, (Semicolon, ScopeOpen, ScopeClose))])
         source = """
-main:None = x |> concat y |> printLine
+main:None ! IO = x |> concat y |> printLine
     x:String = "a # b"
 
     # The blank line and the comment do not end the block.
@@ -531,6 +531,49 @@ subtracting:(Integer _ -> Integer) n:Integer = - n
         self.assertEqual(value(7), run_source(source, "3 (flipIt (-)) 10"))
         # `subtracting 3` returns a postfix function, which takes the `5` on its left.
         self.assertEqual(value(2), run_source(source, "5 subtracting 3"))
+
+    def run_printing(self, source: str, expression: Optional[str] = None) -> str:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            run_source(source, expression)
+        return stdout.getvalue()
+
+    def test_effects_must_be_declared(self) -> None:
+        with self.assertRaises(TypeCheckException) as context:
+            run_source('greet:None = printLine "hi"')
+        self.assertEqual("line 1, in `greet`: `greet` has the effect IO, but does not declare it. "
+                         "Add `! IO` after its type.", str(context.exception))
+        # Using an effectful constant or calling an effectful function has the effect, too.
+        self.assertRaises(TypeCheckException, run_source, 'greet:None ! IO = printLine "hi"\nmain:None = greet')
+        self.assertRaises(TypeCheckException, run_source, 'shout:None ! IO s:String = printLine s\n'
+                                                          'main:None = shout "hi"')
+        self.assertRaises(ParseException, run_source, 'main:None ! Nonsense = none')
+
+    def test_effectful_functions_do_not_fit_pure_function_types(self) -> None:
+        self.assertRaises(TypeCheckException, run_source, 'main:None ! IO = 1 upTo 3 map intToStr map printLine')
+        self.assertEqual("1\n2\n3\n",
+                         self.run_printing('main:None ! IO = 1 upTo 3 map intToStr forEach printLine'))
+
+    def test_sections_and_partial_applications_keep_effects_for_later(self) -> None:
+        # Creating a section does not run its effects, so `printSuccessor` is a pure constant.
+        # The effect is part of its type, and happens when it's called.
+        source = """
+printSuccessor:(Integer _ -> None ! IO) = + 1 |> intToStr |> printLine
+main:None ! IO = 1 upTo 2 forEach printSuccessor
+"""
+        self.assertEqual("2\n3\n", self.run_printing(source))
+        self.assertRaises(TypeCheckException, run_source, "bad:(Integer _ -> None) = + 1 |> intToStr |> printLine")
+        self.assertRaises(TypeCheckException, run_source, "bad:(String -> None) = printLine")
+        source = 'printLater:(String -> None ! IO) = printLine\nmain:None ! IO = "a" |> printLater'
+        self.assertEqual("a\n", self.run_printing(source))
+
+    def test_then(self) -> None:
+        source = """
+main:None ! IO = greet then (printLine "Bye") then greet
+    greet:None ! IO = printLine "Hello"
+"""
+        # An effectful constant is evaluated each time it is used.
+        self.assertEqual("Hello\nBye\nHello\n", self.run_printing(source))
 
     def test_division_by_zero(self) -> None:
         self.assertRaises(BehagolitError, run_source, "", "1 / 0")

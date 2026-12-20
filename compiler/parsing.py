@@ -7,7 +7,7 @@ by the ubiquefix resolution, because it depends on the shapes of the names.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Tuple, Type, TypeVar
+from typing import Dict, FrozenSet, List, Tuple, Type, TypeVar
 
 from .built_ins import struct_constructor, struct_accessor
 from .errors import ParseException
@@ -15,9 +15,10 @@ from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunc
     Definition, Juxtaposition, Parenthesized
 from .lexing import Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, \
     LeftParenthesis, RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, \
-    ScopeClose, Hole, LeftBracket, RightBracket
+    ScopeClose, Hole, LeftBracket, RightBracket, Bang
 from .type_checking import TypeDefinition, TypeDefinitions
-from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, TypeVariable
+from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, TypeVariable, \
+    KNOWN_EFFECTS
 
 T = TypeVar("T", bound=Token)
 
@@ -112,8 +113,23 @@ class Parser:
             raise self.error("A function type needs at least one parameter.")
         self.expect(Arrow, "->")
         return_type = self.type_sig()
+        effects = self.effects()
         self.expect(RightParenthesis, ") at the end of the function type")
-        return TypeSignatureFunction(params, return_type, left_arity or 0)
+        return TypeSignatureFunction(params, return_type, left_arity or 0, effects)
+
+    def effects(self) -> FrozenSet[str]:
+        """`! IO` after a return type."""
+        if not self.at(Bang):
+            return frozenset()
+        self.next()
+        effects = [self.expect(Name, "an effect").value]
+        while self.at(Comma):
+            self.next()
+            effects.append(self.expect(Name, "an effect").value)
+        for effect in effects:
+            if effect not in KNOWN_EFFECTS:
+                raise self.error(f"Unknown effect `{effect}`. Known effects: {', '.join(KNOWN_EFFECTS)}.")
+        return frozenset(effects)
 
     def expression(self) -> Expression:
         """A sequence of atoms until the end of the line or a closing parenthesis."""
@@ -145,6 +161,7 @@ class Parser:
         """`name:Type param:Type ... = expression`, followed by indented sub-definitions."""
         line = self.line() or 0
         name, return_type = self.typed_name()
+        effects = self.effects()
         params: List[str] = []
         param_types: List[TypeSignature] = []
         left_arity = None
@@ -164,8 +181,8 @@ class Parser:
         if not params:
             if left_arity is not None:
                 raise ParseException("A _ needs parameters.", line, name)
-            return name, Constant(sub_definitions, body, return_type, line=line)
-        sig = TypeSignatureFunction(param_types, return_type, left_arity or 0)
+            return name, Constant(sub_definitions, body, return_type, line=line, effects=effects)
+        sig = TypeSignatureFunction(param_types, return_type, left_arity or 0, effects)
         return name, CompoundFunction(sub_definitions, sig, params, body, line=line)
 
     def sub_definitions(self) -> Dict[str, Definition]:
@@ -248,7 +265,7 @@ def describe_token(token: Token) -> str:
     names = {Semicolon: "the end of the line", ScopeOpen: "an indentation", ScopeClose: "the end of a block",
              LeftParenthesis: "`(`", RightParenthesis: "`)`", LeftBracket: "`[`", RightBracket: "`]`",
              Comma: "`,`", Colon: "`:`", Assignment: "`=`",
-             ColonEqual: "`:=`", Arrow: "`->`", VerticalBar: "`|`", Hole: "`_`", NoneConstant: "`none`"}
+             ColonEqual: "`:=`", Arrow: "`->`", VerticalBar: "`|`", Hole: "`_`", NoneConstant: "`none`", Bang: "`!`"}
     return names.get(type(token), type(token).__name__)
 
 

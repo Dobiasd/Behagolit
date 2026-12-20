@@ -6,7 +6,8 @@ A value of type `actual` fits where `expected` is wanted if
 - `actual` is a union whose options all fit `expected`, or
 - loosely, `actual` is a union and one of its options fits `expected`. That can fail at runtime,
   but there's no pattern matching yet to narrow a union safely.
-Function types are compared with contravariant parameters.
+Function types are compared with contravariant parameters, and a function without an effect fits where a function
+with that effect is expected (not the other way around).
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ class TypeContext:
             return TypeSignaturePrimitive(sig.name, tuple(map(self.zonk, sig.args)))
         if isinstance(sig, TypeSignatureFunction):
             return TypeSignatureFunction(list(map(self.zonk, sig.params)), self.zonk(sig.return_type),
-                                         sig.left_arity)
+                                         sig.left_arity, sig.effects)
         return sig
 
     def show(self, sig: TypeSignature) -> str:
@@ -125,7 +126,7 @@ class TypeContext:
                 return any(self.fits(a, expected) for a in actual_options)
             return False
         if isinstance(actual, TypeSignatureFunction) and isinstance(expected, TypeSignatureFunction):
-            return len(actual.params) == len(expected.params) \
+            return len(actual.params) == len(expected.params) and actual.effects <= expected.effects \
                 and all(self._fits(e, a) for a, e in zip(actual.params, expected.params)) \
                 and self._fits(actual.return_type, expected.return_type)
         return False

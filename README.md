@@ -25,7 +25,7 @@ Everything here is experimental, intended for my learning and entertainment, and
 ## Example
 
 ```
-main:None = 1 upTo 4 map square sum |> intToStr |> printLine
+main:None ! IO = 1 upTo 4 map square sum |> intToStr |> printLine
 
 square:Integer x:Integer = x * x
 ```
@@ -44,6 +44,22 @@ The `_` marks where the function name stands among its parameters, so `map` is u
 postfix (`xs sum`). `|>` passes a value to a prefix function. See [Ubiquefix notation](Ubiquefix.md) for the rules.
 
 Types start with an uppercase letter, type variables (generics) with a lowercase letter.
+
+## Effects
+
+A definition that has side effects declares them with `!` after its type: `main:None ! IO`. Function types carry their
+effects, too: `forEach` from the prelude takes an `(a -> None ! IO)`. The type checker rejects undeclared effects,
+and a function with an effect can't be passed where a pure function is expected (so `xs map printLine` is an error).
+
+Because evaluation is lazy, the order of effects is explicit: `a then b` evaluates `a`, then `b`.
+
+```
+main:None ! IO = greet "Ada" then (1 upTo 3 map intToStr forEach printLine)
+    greet:None ! IO name:String = concat "Hello, " name |> printLine
+```
+
+An effectful constant (like `greet "Ada"` given a name) is evaluated each time it is used, not once.
+Creating a section or a partial application has no effect; calling it later does.
 
 ## Usage
 

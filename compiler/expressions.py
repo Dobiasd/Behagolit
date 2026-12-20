@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Union
 
 from .type_signatures import TypeSignature, TypeSignatureFunction
 
@@ -18,6 +18,8 @@ class Definition(ABC):
 class Constant(Definition):
     expression: Expression
     type_sig: TypeSignature
+    # Side effects of evaluating the constant. An effectful constant is evaluated each time it is used.
+    effects: FrozenSet[str] = field(default=frozenset(), kw_only=True)
 
 
 @dataclass(frozen=True)
