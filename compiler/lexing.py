@@ -6,7 +6,7 @@ and indenting by 4 spaces opens a scope (`ScopeOpen`), dedenting closes it (`Sco
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 
 from .errors import ParseException
 
@@ -126,8 +126,13 @@ TOKEN_PATTERN = re.compile(r"""
   | (?P<string>"(?:[^"\\]|\\.)*")
   | (?P<integer>\d+)
   | (?P<word>[A-Za-z_][A-Za-z0-9_.]*)
-  | (?P<symbol>\|>|->|:=|==|[-+*/%<>()\[\],:=|!])
+  | (?P<punctuation>:=|[()\[\],:])
+  | (?P<symbol>[-+*/%<>=!&|^~?@$]+)
 """, re.VERBOSE)
+
+OPERATOR_CHARACTERS = "-+*/%<>=!&|^~?@$"
+
+# Reserved symbols. All other symbols are names of operators (like `+` or `++`), see `operator_precedence`.
 
 SYMBOLS: Dict[str, Callable[..., Token]] = {
     "(": LeftParenthesis, ")": RightParenthesis, "[": LeftBracket, "]": RightBracket,
@@ -160,10 +165,23 @@ def lex_line(text: str, line: int) -> List[Token]:
         elif kind == "word":
             make_word = WORDS.get(lexeme)
             tokens.append(Name(lexeme, **position) if make_word is None else make_word(**position))
-        elif kind == "symbol":
+        elif kind in ("punctuation", "symbol"):
             make_symbol = SYMBOLS.get(lexeme)
             tokens.append(Name(lexeme, **position) if make_symbol is None else make_symbol(**position))
     return tokens
+
+
+def is_operator(name: str) -> bool:
+    return all(c in OPERATOR_CHARACTERS for c in name)
+
+
+def operator_precedence(name: str) -> Optional[int]:
+    """Operators bind tighter the higher their level, which comes from their first character (like in Scala).
+    Names that are not operators (like `map`) bind tighter than all operators."""
+    if not is_operator(name) or name == "|>":
+        return None
+    levels = {"|": 1, "&": 2, "=": 3, "!": 3, "<": 3, ">": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5}
+    return levels.get(name[0], 6)
 
 
 def indentation_level(text: str, line: int) -> int:

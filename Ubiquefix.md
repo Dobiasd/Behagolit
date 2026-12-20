@@ -87,8 +87,9 @@ plus2:Integer a:Integer _ b:Integer = a + b            # infix:   40 plus2 2
 minus2:Integer a:Integer b:Integer _ = a - b           # postfix with two parameters: 5 2 minus2
 ```
 
-Without a `_`, a function is prefix. The symbolic built-ins `+ - * / % < > ==` and `and`, `or` are infix; the
-built-in words (`plus`, `multiply`, `concat`, ...) are prefix.
+Without a `_`, a function is prefix. Names made of symbols (`+`, `==`, `&&`, `++`, or user-defined ones like `<>`)
+are operators: always infix, with one parameter on each side. The built-in words (`plus`, `multiply`, `concat`, ...)
+are prefix.
 
 We call the number of parameters on the left and right side of the name the *shape* of the function.
 The shape is part of the name, not of the type: `squared` and `square` both have the type `(Integer -> Integer)`, and
@@ -121,9 +122,11 @@ right).
    `(flip prepend)` is just the flipped function, even though it is infix.
 4. `x |> f a b` means `(f) x a b`. The pipe ends the expression on its left, which has to be a single value, and
    passes it as the first argument to the function on its right.
-5. The built-in operators bind like in math. When an operator (`+`, `*`, `==`, `and`, ...) is processed by rule 2,
-   its right operand is everything up to the next operator that does not bind tighter. Levels, from loosest:
-   `or`, `and`, `== < >`, `+ -`, `* / %`. Named functions bind tighter than all operators, and `|>` looser.
+5. Operators bind like in math. When an operator (`+`, `*`, `==`, `&&`, ...) is processed by rule 2, its right
+   operand is everything up to the next operator that does not bind tighter. An operator's first character sets
+   its level (like in Scala), from loosest: `|`, `&`, `= ! < >`, `+ -`, `* / %`, all others (e.g. `^`).
+   So a user-defined `<>` binds like `<`, and `++` like `+`. Named functions bind tighter than all operators,
+   and `|>` looser.
    So `1 + 2 * 3` is `7`, `10 - 3 - 2` is `5`, and `2 * xs sum + 1` is `(2 * (xs sum)) + 1`.
    Only a bare operator in operator position counts: `xs fold + 0` passes `+` to `fold` (rule 1), and `(+)` is a
    plain prefix function.
@@ -223,7 +226,19 @@ types never choose the parse.
 
 ### Decisions
 
-- Built-in operators bind like in math (`1 + 2 * 3` is `7`).
+- Operators bind like in math (`1 + 2 * 3` is `7`). Their level comes from their first character, so a
+  user-defined operator needs no precedence declaration. Named functions (also infix ones like `divisibleBy`)
+  bind tighter than all operators: `(from + 1) upTo to` needs its parentheses, and `not a == b` is `(not a) == b`.
+- Boolean operators are `&&` and `||` (not words), so they follow the operator rule, too.
+- Effects are counted where an expression is written, and happen when its value is first needed. Each written
+  occurrence of an effectful expression runs at most once (so arguments run once, and an effectful constant written
+  twice runs twice). Effect variables (`! e`) pass the effects of a function argument on. `map`, `filter` and
+  `fold` stay pure, because with lazy evaluation their function runs when (and if) an element is needed;
+  `forEach` runs effects in order.
+- Unions are strict: a `List` is not a `Node`. `U.match` takes one branch per option, in declaration order; a
+  branch gets the option's fields, or is a plain value for options without content.
+- A function returned by a call takes left arguments only if they're there, so sections only come from names
+  written in the expression.
 - Every definition needs a type annotation; there is no type inference.
 - A function value as the left argument of an operator needs `|>` (`inc |> fwdCompose twice`). Passing functions
   to the right (`map`, `filter`, `fold`) is much more common, and rule 1 keeps that free of parentheses.
@@ -235,7 +250,4 @@ types never choose the parse.
 
 Still unknown. The pipeline style reads nicely, and the rules are small. (The first attempt was discussed
 [on Reddit](https://www.reddit.com/r/ProgrammingLanguages/comments/1f2jofh/idea_ubiquefix_functioncall_syntax_prefix_infix/),
-which led to this second attempt.) Open questions:
-
-- Should user-defined infix functions (like `divisibleBy`) be able to declare a precedence level? Currently, they
-  bind like all named functions: tighter than operators.
+which led to this second attempt.)

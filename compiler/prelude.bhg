@@ -48,7 +48,7 @@ flip:(b _ a -> c) f:(a, b -> c) = flipped
 
 joinedWith:String xs:List[String] _ separator:String = xs List.match "" joinNode
     joinNode:String x:String rest:List[String] = rest fold appendWithSeparator x
-    appendWithSeparator:String acc:String _ x:String = concat (concat acc separator) x
+    appendWithSeparator:String acc:String _ x:String = acc ++ separator ++ x
 
 # `xs forEach printLine` calls `printLine` for each element, in order.
 forEach:None ! e xs:List[a] _ f:(a -> None ! e) = xs List.match none forEachNode

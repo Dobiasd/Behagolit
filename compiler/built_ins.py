@@ -115,10 +115,13 @@ def default_environment() -> Dict[str, Definition]:
         "modulo": lambda a, b: a % b,
         "less": lambda a, b: a < b,
         "greater": lambda a, b: a > b,
+        "lessOrEqual": lambda a, b: a <= b,
+        "greaterOrEqual": lambda a, b: a >= b,
     }
-    comparisons = {"less", "greater"}
+    comparisons = {"less", "greater", "lessOrEqual", "greaterOrEqual"}
     # Symbolic operators are infix (one parameter from the left, one from the right).
-    symbols = {"+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo", "<": "less", ">": "greater"}
+    symbols = {"+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo", "<": "less", ">": "greater",
+               "<=": "lessOrEqual", ">=": "greaterOrEqual"}
 
     env: Dict[str, Definition] = {
         "printLine": PrimitiveFunction({}, fn([STRING], NONE, effects=OUTPUT), ["message"], print_line),
@@ -133,8 +136,10 @@ def default_environment() -> Dict[str, Definition]:
         "equal": PrimitiveFunction({}, fn([A, A], BOOLEAN), ["a", "b"], equal),
         "==": PrimitiveFunction({}, fn([A, A], BOOLEAN, 1), ["a", "b"], equal),
         "not": PrimitiveFunction({}, fn([BOOLEAN], BOOLEAN), ["a"], lambda a: not as_bool(a)),
-        "and": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_and, lazy=True),
-        "or": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_or, lazy=True),
+        "!=": PrimitiveFunction({}, fn([A, A], BOOLEAN, 1), ["a", "b"], lambda a, b: not equal(a, b)),
+        "&&": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_and, lazy=True),
+        "||": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_or, lazy=True),
+        "++": PrimitiveFunction({}, fn([STRING, STRING], STRING, 1), ["a", "b"], lambda a, b: as_str(a) + as_str(b)),
         "ifElse": PrimitiveFunction({}, fn([BOOLEAN, A, A], A), ["condition", "then", "else"], if_else,
                                     lazy=True),
     }
@@ -145,10 +150,6 @@ def default_environment() -> Dict[str, Definition]:
         ret = BOOLEAN if name in comparisons else INTEGER
         env[symbol] = PrimitiveFunction({}, fn([INTEGER, INTEGER], ret, 1), ["a", "b"], int_op(int_ops[name]))
     return env
-
-
-# Operators bind tighter the higher their level. Named functions bind tighter than all operators.
-PRECEDENCE = {"or": 1, "and": 2, "==": 3, "<": 3, ">": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5}
 
 
 def built_in_types() -> Dict[str, TypeSignature]:

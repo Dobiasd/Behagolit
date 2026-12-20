@@ -43,8 +43,9 @@ sum:Integer xs:List[Integer] _ = xs fold + 0
 ```
 
 The `_` marks where the function name stands among its parameters, so `map` is used infix (`xs map f`) and `sum`
-postfix (`xs sum`). `|>` passes a value to a prefix function. The built-in operators bind like in math
-(`1 + 2 * 3` is `7`), and named functions bind tighter than operators. See [Ubiquefix notation](Ubiquefix.md) for
+postfix (`xs sum`). `|>` passes a value to a prefix function. Operators (names made of symbols, like `+`,
+`&&`, `++`, or your own `<>`) bind like in math (`1 + 2 * 3` is `7`); their first character sets the level. Named
+functions bind tighter than operators. See [Ubiquefix notation](Ubiquefix.md) for
 the rules.
 
 Types start with an uppercase letter, type variables (generics) with a lowercase letter.
@@ -72,7 +73,7 @@ evaluation is lazy, the order of effects is explicit: `a then b` evaluates `a`, 
 
 ```
 main:None ! Input, Output = printLine "Your name?" then (readLine |> greet)
-    greet:None ! Output name:String = concat "Hello, " name |> printLine
+    greet:None ! Output name:String = "Hello, " ++ name |> printLine
 ```
 
 Each written occurrence of an effectful expression runs at most once. So an argument is evaluated at most once:

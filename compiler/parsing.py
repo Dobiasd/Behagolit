@@ -13,7 +13,7 @@ from .built_ins import struct_constructor, struct_accessor, union_matcher
 from .errors import ParseException
 from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunction, PrimitiveFunction, Constant, \
     Definition, Juxtaposition, Parenthesized
-from .lexing import Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, \
+from .lexing import is_operator, Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, \
     LeftParenthesis, RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, \
     ScopeClose, Hole, LeftBracket, RightBracket, Bang
 from .type_checking import TypeDefinition, TypeDefinitions
@@ -186,8 +186,16 @@ class Parser:
         if not params:
             if left_arity is not None:
                 raise ParseException("A _ needs parameters.", line, name)
+            if is_operator(name):
+                raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.",
+                                     line)
             return name, Constant(sub_definitions, body, return_type, line=line, effects=effects)
         sig = TypeSignatureFunction(param_types, return_type, left_arity or 0, effects)
+        if is_operator(name) and (left_arity != 1 or len(params) != 2):
+            raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.", line)
+        for param in params:
+            if is_operator(param):
+                raise ParseException(f"A parameter can't be named like an operator: `{param}`.", line)
         return name, CompoundFunction(sub_definitions, sig, params, body, line=line)
 
     def sub_definitions(self) -> Dict[str, Definition]:

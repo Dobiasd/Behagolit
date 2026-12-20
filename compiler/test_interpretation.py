@@ -216,10 +216,33 @@ square:Integer x:Integer = multiply x x"""
         self.assertEqual(value(14), run_source("", "2 * 3 + 4 * 2"))
         self.assertEqual(value(5), run_source("", "10 - 3 - 2"))
         self.assertEqual(value(2), run_source("", "20 / 5 / 2"))
-        self.assertEqual(value(True), run_source("", "1 + 1 == 2 and 2 * 2 == 4 or false"))
-        self.assertEqual(value(True), run_source("", "1 < 2 or 1 / 0 == 0"))
+        self.assertEqual(value(True), run_source("", "1 + 1 == 2 && 2 * 2 == 4 || false"))
+        self.assertEqual(value(True), run_source("", "1 < 2 || 1 / 0 == 0"))
         self.assertEqual("[+ 1 [* 2 3]]", resolved("", "1 + 2 * 3"))
-        self.assertEqual("[or [and [== [+ 1 1] 2] true] false]", resolved("", "1 + 1 == 2 and true or false"))
+        self.assertEqual("[|| [&& [== [+ 1 1] 2] true] false]", resolved("", "1 + 1 == 2 && true || false"))
+
+    def test_user_defined_operators(self) -> None:
+        source = """
+^:Integer base:Integer _ exponent:Integer = ifElse (exponent < 1) 1 (base * (base ^ (exponent - 1)))
+<>:String a:String _ b:String = a ++ ", " ++ b
+plus2:Integer a:Integer _ b:Integer = a + b
+withDigit:Integer x:Integer = x <+> 1
+    <+>:Integer a:Integer _ b:Integer = a * 10 + b
+"""
+        # The first character sets the level: `^` binds tighter than `*`, `<>` looser than `++`.
+        self.assertEqual(value(18), run_source(source, "2 * 3 ^ 2"))
+        self.assertEqual(value(65), run_source(source, "1 + 2 ^ 6"))
+        self.assertEqual(value("a, bc"), run_source(source, '"a" <> "b" ++ "c"'))
+        # Named infix functions bind tighter than all operators.
+        self.assertEqual(value(20), run_source(source, "2 plus2 3 * 4"))
+        # Operators can be passed bare to a waiting function, and start sections.
+        self.assertEqual(value(64), run_source(source, "1 upTo 3 fold ^ 2"))
+        self.assertEqual(value(9), run_source(source, "3 (^ 2)"))
+        self.assertEqual(value(21), run_source(source, "withDigit 2"))
+        self.assertEqual(value([True, True, False]), [run_source("", e) for e in ["1 != 2", "2 <= 2", "1 >= 2"]])
+        self.assertRaises(ParseException, run_source, "+++:Integer a:Integer = a", "1")
+        self.assertRaises(ParseException, run_source, "<<:Integer a:Integer b:Integer _ = a", "1")
+        self.assertRaises(ParseException, run_source, "f:Integer ++:Integer = 1", "1")
 
     def test_named_functions_bind_tighter_than_operators(self) -> None:
         self.assertEqual(value(13), run_source("", "1 + 1 upTo 3 sum * 2"))
@@ -400,10 +423,10 @@ strLength:Integer xs:StrList = 0
         self.assertEqual(value(0), run_source(source, "strLength none"))
 
     def test_logical_operators(self) -> None:
-        self.assertEqual(value(True), run_source("", "true and (not false)"))
-        self.assertEqual(value(False), run_source("", "false or false"))
-        self.assertEqual(value(True), run_source("", "1 < 2 and true"))
-        self.assertRaises(TypeCheckException, run_source, "", "1 and true")
+        self.assertEqual(value(True), run_source("", "true && not false"))
+        self.assertEqual(value(False), run_source("", "false || false"))
+        self.assertEqual(value(True), run_source("", "1 < 2 && true"))
+        self.assertRaises(TypeCheckException, run_source, "", "1 && true")
 
     def test_main(self) -> None:
         output = io.StringIO()
@@ -483,7 +506,7 @@ take:IntList n:Integer xs:IntList = ifElse (n == 0) none (xs IntList.match none 
         self.assertEqual(value(3), run_source(source, "take 3 ones sum"))
         # Unused arguments are never evaluated.
         self.assertEqual(value(1), run_source("first:Integer a:Integer b:Integer = a", "first 1 (1 / 0)"))
-        self.assertEqual(value(False), run_source("", "false and (1 / 0 == 0)"))
+        self.assertEqual(value(False), run_source("", "false && 1 / 0 == 0"))
 
     def test_value_depending_on_itself(self) -> None:
         self.assertRaises(BehagolitError, run_source, "x:Integer = x + 1", "x")

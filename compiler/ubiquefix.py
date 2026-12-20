@@ -35,7 +35,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
-from .built_ins import default_environment, PRECEDENCE
+from .built_ins import default_environment
+from .lexing import operator_precedence
 from .errors import TypeCheckException, UbiquefixException, BehagolitError
 from .expressions import Expression, Definition, Constant, CompoundFunction, PrimitiveFunction, Juxtaposition, \
     Parenthesized, Variable, PrimitiveExpression, Call, PartialCall, Section
@@ -52,7 +53,7 @@ class ScopeEntry:
     generic: FrozenSet[str] = frozenset()
     # Effects of evaluating it (only for effectful constants).
     effects: FrozenSet[str] = frozenset()
-    # Only for the built-in operators, see PRECEDENCE.
+    # Only for operators, see `operator_precedence`.
     precedence: Optional[int] = None
 
 
@@ -386,7 +387,7 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
         for sub_name, sub in definition.sub_definitions.items():
             sub_type = definition_type(sub)
             inner_scope[sub_name] = ScopeEntry(sub_type, frozenset(type_variables(sub_type) - rigid),
-                                               definition_effects(sub))
+                                               definition_effects(sub), operator_precedence(sub_name))
         sub_definitions = {sub_name: resolve_definition(sub_name, sub, inner_scope, types, rigid)
                            for sub_name, sub in definition.sub_definitions.items()}
         if isinstance(definition, Constant):
@@ -421,10 +422,11 @@ def global_scope(definitions: Dict[str, Definition]) -> Scope:
     for name, definition in default_environment().items():
         sig = definition_type(definition)
         scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition),
-                                 PRECEDENCE.get(name))
+                                 operator_precedence(name))
     for name, definition in definitions.items():
         sig = definition_type(definition)
-        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition))
+        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition),
+                                 operator_precedence(name))
     return scope
 
 
