@@ -454,8 +454,8 @@ main:None ! Output = x |> concat y |> printLine
                 run_source(source, "a")
             return str(context.exception)
 
-        self.assertEqual("line 2, in `b`: Unknown name `foo`.", error("a:Integer = 1\nb:Integer = foo 2"))
-        self.assertEqual("line 2, in `b`: `+` expects Integer as argument 2, but `true` is Boolean.",
+        self.assertEqual("line 2, column 13, in `b`: Unknown name `foo`.", error("a:Integer = 1\nb:Integer = foo 2"))
+        self.assertEqual("line 2, column 21, in `b`: `+` expects Integer as argument 2, but `true` is Boolean.",
                          error("a:Integer = b\n    b:Integer = 1 + true"))
         self.assertEqual("line 2: `a` is defined twice.", error("a:Integer = 1\na:Integer = 2"))
         self.assertEqual("line 1, column 19: Expected ), but found the end of the line.", error("a:Integer = (1 + 2"))
@@ -659,17 +659,17 @@ main:None ! Output = greet then (printLine "Bye") then greet
     def test_errors_show_the_source(self) -> None:
         with self.assertRaises(TypeCheckException) as context:
             run_source(INT_LIST, "concat (oneTwoThree map square sum) \"!\"")
-        self.assertEqual("`concat` expects String as argument 1, but `(oneTwoThree map square sum)` is Integer.",
+        self.assertEqual("line 1, column 8: `concat` expects String as argument 1, but `(oneTwoThree map square sum)` is Integer.",
                          str(context.exception))
         with self.assertRaises(TypeCheckException) as context:
             run_source(INT_LIST, "oneTwoThree sum |> concat \"!\"")
-        self.assertEqual("`concat` expects String as argument 1, but `oneTwoThree sum` is Integer.",
+        self.assertEqual("line 1, column 1: `concat` expects String as argument 1, but `oneTwoThree sum` is Integer.",
                          str(context.exception))
 
     def test_section_errors_explain_the_section(self) -> None:
         with self.assertRaises(TypeCheckException) as context:
             run_source("a:Integer = * 2 + 1")
-        self.assertEqual("line 1, in `a`: `a` should be Integer, but `* 2 + 1` is (Integer _ -> Integer). "
+        self.assertEqual("line 1, column 13, in `a`: `a` should be Integer, but `* 2 + 1` is (Integer _ -> Integer). "
                          "It is a function, because `*` is missing its left argument.", str(context.exception))
 
 if __name__ == '__main__':

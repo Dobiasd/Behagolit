@@ -33,7 +33,7 @@ Types never choose between parses. They only provide the shape of values that ar
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Dict, FrozenSet, List, Optional, Sequence, Set
+from typing import Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from .built_ins import default_environment, PRECEDENCE
 from .errors import TypeCheckException, UbiquefixException, BehagolitError
@@ -85,6 +85,8 @@ class Pending:
     right: List[Typed]
     # The source code of the call so far, in the order in which it is written.
     source: List[str]
+    # Where the call starts in the source, for error messages.
+    position: Optional[Tuple[int, int]] = None
 
     @property
     def function_type(self) -> TypeSignatureFunction:
@@ -197,7 +199,7 @@ class ExpressionResolver:
         params = [p.exp.name for p in self.placeholders if isinstance(p.exp, Variable)]
         missing = "its left argument" if len(params) == 1 else f"{len(params)} left arguments"
         # The effects happen when the section is called, not when it is created.
-        return Typed(Section(params, result.exp),
+        return Typed(Section(params, result.exp, position=atoms[0].position),
                      TypeSignatureFunction([p.type_sig for p in self.placeholders], result.type_sig, len(params),
                                            frozenset(self.effects)),
                      describe(Juxtaposition(atoms)),
@@ -211,7 +213,8 @@ class ExpressionResolver:
             values = ", ".join(f"`{t.shown()}`" for t in self.stack)
             raise UbiquefixException(
                 f"`{' '.join(map(describe, atoms))}` does not resolve to a single value, but to {values}. "
-                f"Are parentheses or an operator missing?")
+                f"Are parentheses or an operator missing?",
+                position=(self.stack[1].exp.position if len(self.stack) > 1 else atoms[0].position))
         return self.stack.pop()
 
     def start_pipe(self, atoms: Sequence[Expression]) -> None:
@@ -229,6 +232,7 @@ class ExpressionResolver:
         self.dispatch(replace(function, type_sig=replace(sig, left_arity=0)))
         assert self.head is not None
         self.head.source = [piped.shown(), PIPE, function.shown()]
+        self.head.position = piped.exp.position or self.head.position
         self.add_right_argument(piped, show=False)
 
     def check_argument(self, pending: Pending, arg: Typed, index: int) -> Typed:
@@ -236,7 +240,8 @@ class ExpressionResolver:
         if not self.types.fits(arg.type_sig, param_type) and not self.types.widen(param_type, arg.type_sig):
             raise TypeCheckException(with_note(
                 f"`{describe(pending.function.exp)}` expects {self.types.show(param_type)} as argument {index + 1}, "
-                f"but `{arg.shown()}` is {self.types.show(arg.type_sig)}", arg))
+                f"but `{arg.shown()}` is {self.types.show(arg.type_sig)}", arg),
+                position=(arg.exp.position or pending.position))
         return arg
 
     def dispatch(self, typed: Typed, is_result: bool = False) -> None:
@@ -251,12 +256,14 @@ class ExpressionResolver:
             self.stack.append(typed)
             return
         typed = replace(typed, type_sig=sig)
-        pending = Pending(typed, [], [], [])
+        pending = Pending(typed, [], [], [], typed.exp.position)
         taken = self.stack[len(self.stack) - min(k, len(self.stack)):]
         del self.stack[len(self.stack) - len(taken):]
         missing = [self.placeholder(param, typed) for param in sig.params[:k - len(taken)]]
         pending.left = [self.check_argument(pending, arg, i) for i, arg in enumerate(missing + taken)]
         pending.source = [arg.shown() for arg in taken] + [typed.shown()]
+        if taken and taken[0].exp.position:
+            pending.position = taken[0].exp.position
         if pending.right_arity == 0:
             self.finish(pending)
         else:
@@ -264,7 +271,8 @@ class ExpressionResolver:
 
     def placeholder(self, param_type: TypeSignature, function: Typed) -> Typed:
         if self.nested:
-            raise UbiquefixException(f"`{function.shown()}` is missing its left argument.")
+            raise UbiquefixException(f"`{function.shown()}` is missing its left argument.",
+                                     position=(function.exp.position))
         if self.section_operator is None:
             self.section_operator = function.shown()
         # `#` can not appear in names written by the user, so the parameter never hides one of them.
@@ -286,7 +294,7 @@ class ExpressionResolver:
     def finish(self, pending: Pending) -> None:
         self.effects |= pending.function_type.effects
         args = pending.left + pending.right
-        call = Call(pending.function.exp, [arg.exp for arg in args])
+        call = Call(pending.function.exp, [arg.exp for arg in args], position=pending.position)
         self.dispatch(Typed(call, pending.function_type.return_type, " ".join(pending.source)), is_result=True)
 
 
@@ -298,7 +306,7 @@ def to_value(pending: Pending) -> Typed:
     operands: List[Optional[Expression]] = [arg.exp for arg in pending.left + pending.right]
     open_params = sig.params[len(operands):]
     operands += [None] * len(open_params)
-    return Typed(PartialCall(pending.function.exp, operands),
+    return Typed(PartialCall(pending.function.exp, operands, position=pending.position),
                  TypeSignatureFunction(open_params, sig.return_type, effects=sig.effects), " ".join(pending.source))
 
 
@@ -312,7 +320,7 @@ def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
     if isinstance(atom, Variable):
         entry = scope.get(atom.name)
         if entry is None:
-            raise TypeCheckException(f"Unknown name `{atom.name}`.")
+            raise TypeCheckException(f"Unknown name `{atom.name}`.", position=(atom.position))
         return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name, effects=entry.effects,
                      precedence=entry.precedence)
     if isinstance(atom, Parenthesized):
@@ -320,7 +328,7 @@ def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
         sig = types.resolve(inner.type_sig)
         if isinstance(atom.inner, Variable) and isinstance(sig, TypeSignatureFunction):
             return Typed(inner.exp, replace(sig, left_arity=0), describe(atom), effects=inner.effects)
-        return replace(inner, source=describe(atom))
+        return replace(inner, exp=replace(inner.exp, position=atom.position), source=describe(atom))
     raise UbiquefixException(f"Unexpected atom: {atom}")
 
 
@@ -376,7 +384,7 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
         if not types.fits(resolved.type_sig, expected):
             raise TypeCheckException(with_note(
                 f"`{name}` should be {types.show(expected)}, but `{resolved.shown()}` "
-                f"is {types.show(resolved.type_sig)}", resolved))
+                f"is {types.show(resolved.type_sig)}", resolved), position=(resolved.exp.position))
         undeclared = resolved.effects - declared_effects(definition)
         if undeclared:
             effects = ", ".join(sorted(undeclared))

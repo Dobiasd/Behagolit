@@ -136,14 +136,15 @@ class Parser:
         atoms: List[Expression] = []
         while not self.at(RightParenthesis, Semicolon) and self.peek() is not None:
             token = self.next()
+            position = (token.line, token.column) if token.line and token.column else None
             if isinstance(token, (StringConstant, IntegerConstant, BoolConstant)):
-                atoms.append(PrimitiveExpression(token.value))
+                atoms.append(PrimitiveExpression(token.value, position=position))
             elif isinstance(token, NoneConstant):
-                atoms.append(PrimitiveExpression(None))
+                atoms.append(PrimitiveExpression(None, position=position))
             elif isinstance(token, Name):
-                atoms.append(Variable(token.value))
+                atoms.append(Variable(token.value, position=position))
             elif isinstance(token, LeftParenthesis):
-                atoms.append(Parenthesized(self.expression()))
+                atoms.append(Parenthesized(self.expression(), position=position))
                 self.expect(RightParenthesis, ")")
             else:
                 self.pos -= 1

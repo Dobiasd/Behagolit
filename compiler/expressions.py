@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple, Union
 
 from .type_signatures import TypeSignature, TypeSignatureFunction
 
@@ -41,7 +41,8 @@ class PrimitiveFunction(Definition):
 
 @dataclass(frozen=True)
 class Expression(ABC):
-    pass
+    # (line, column) in the source, only for error messages. It does not take part in comparisons.
+    position: Optional[Tuple[int, int]] = field(default=None, compare=False, repr=False, kw_only=True)
 
 
 @dataclass(frozen=True)

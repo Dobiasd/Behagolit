@@ -2,7 +2,6 @@
 
 - effect polymorphism (e.g., a `map` or `forEach` that has the effects of its function)
 - unions: sound narrowing (pattern matching) instead of the current loose check (a union can be passed where an option is expected)
-- type errors with column numbers (currently: line of the definition, plus the source of the expression)
 - xor
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - unions with non-plain options
