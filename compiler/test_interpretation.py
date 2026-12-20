@@ -435,7 +435,7 @@ main:None = x |> concat y |> printLine
         self.assertEqual("line 2, in `b`: `+` expects Integer as argument 2, but `true` is Boolean.",
                          error("a:Integer = b\n    b:Integer = 1 + true"))
         self.assertEqual("line 2: `a` is defined twice.", error("a:Integer = 1\na:Integer = 2"))
-        self.assertEqual("line 1: Expected ), but found the end of the line.", error("a:Integer = (1 + 2"))
+        self.assertEqual("line 1, column 19: Expected ), but found the end of the line.", error("a:Integer = (1 + 2"))
         self.assertEqual("line 2: Indentation must be a multiple of 4 spaces.", error("a:Integer = 1\n  b:Integer = 2"))
 
     def test_lexical_scoping(self) -> None:
@@ -465,6 +465,16 @@ take:IntList n:Integer xs:IntList = ifElse (n == 0) none (IntListElem (IntListEl
     def test_division_by_zero(self) -> None:
         self.assertRaises(BehagolitError, run_source, "", "1 / 0")
         self.assertRaises(BehagolitError, run_source, "", "1 % 0")
+
+    def test_errors_show_the_source(self) -> None:
+        with self.assertRaises(TypeCheckException) as context:
+            run_source(INT_LIST, "concat (oneTwoThree map square sum) \"!\"")
+        self.assertEqual("`concat` expects String as argument 1, but `(oneTwoThree map square sum)` is Integer.",
+                         str(context.exception))
+        with self.assertRaises(TypeCheckException) as context:
+            run_source(INT_LIST, "oneTwoThree sum |> concat \"!\"")
+        self.assertEqual("`concat` expects String as argument 1, but `oneTwoThree sum` is Integer.",
+                         str(context.exception))
 
     def test_section_errors_explain_the_section(self) -> None:
         with self.assertRaises(TypeCheckException) as context:

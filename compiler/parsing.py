@@ -50,12 +50,16 @@ class Parser:
     def at(self, *token_types: Type[Token]) -> bool:
         return isinstance(self.peek(), token_types)
 
+    def current_or_last(self) -> Token | None:
+        return self.peek() or (self.tokens[-1] if self.tokens else None)
+
     def line(self) -> int | None:
-        token = self.peek() or (self.tokens[-1] if self.tokens else None)
+        token = self.current_or_last()
         return token.line if token else None
 
     def error(self, message: str) -> ParseException:
-        return ParseException(message, self.line())
+        token = self.current_or_last()
+        return ParseException(message, token.line if token else None, column=token.column if token else None)
 
     def next(self) -> Token:
         token = self.peek()

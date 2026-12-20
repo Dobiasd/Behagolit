@@ -51,7 +51,7 @@ PIPE = "|>"
 class Typed:
     exp: Expression
     type_sig: TypeSignature
-    # For error messages: the source code (if `exp` would be hard to read),
+    # For error messages: the source code it came from,
     # and an explanation of a surprising type, e.g., why an expression is a function.
     source: Optional[str] = None
     note: Optional[str] = None
@@ -66,6 +66,8 @@ class Pending:
     function: Typed
     left: List[Typed]
     right: List[Typed]
+    # The source code of the call so far, in the order in which it is written.
+    source: List[str]
 
     @property
     def function_type(self) -> TypeSignatureFunction:
@@ -167,8 +169,10 @@ class ExpressionResolver:
         sig = function.type_sig
         if not isinstance(sig, TypeSignatureFunction):
             raise UbiquefixException(f"`{PIPE}` needs a function on its right, not `{function.shown()}`.")
-        self.dispatch(Typed(function.exp, replace(sig, left_arity=0)))
-        self.add_right_argument(piped)
+        self.dispatch(Typed(function.exp, replace(sig, left_arity=0), function.source))
+        assert self.head is not None
+        self.head.source = [piped.shown(), PIPE, function.shown()]
+        self.add_right_argument(piped, show=False)
 
     def check_argument(self, pending: Pending, arg: Typed, index: int) -> Typed:
         param_type = pending.function_type.params[index]
@@ -183,7 +187,7 @@ class ExpressionResolver:
         if not isinstance(sig, TypeSignatureFunction):
             self.stack.append(typed)
             return
-        pending = Pending(typed, [], [])
+        pending = Pending(typed, [], [], [])
         k = sig.left_arity
         if k == 0 and pending.right_arity == 0:
             self.stack.append(typed)
@@ -192,6 +196,7 @@ class ExpressionResolver:
         del self.stack[len(self.stack) - len(taken):]
         missing = [self.placeholder(param, typed) for param in sig.params[:k - len(taken)]]
         pending.left = [self.check_argument(pending, arg, i) for i, arg in enumerate(missing + taken)]
+        pending.source = [arg.shown() for arg in taken] + [typed.shown()]
         if pending.right_arity == 0:
             self.finish(pending)
         else:
@@ -205,11 +210,13 @@ class ExpressionResolver:
         self.placeholders.append(typed)
         return typed
 
-    def add_right_argument(self, arg: Typed) -> None:
+    def add_right_argument(self, arg: Typed, show: bool = True) -> None:
         head = self.head
         assert head is not None
         index = head.function_type.left_arity + len(head.right)
         head.right.append(self.check_argument(head, arg, index))
+        if show:
+            head.source.append(arg.shown())
         if len(head.right) == head.right_arity:
             self.head = None
             self.finish(head)
@@ -217,7 +224,7 @@ class ExpressionResolver:
     def finish(self, pending: Pending) -> None:
         args = pending.left + pending.right
         call = Call(pending.function.exp, [arg.exp for arg in args])
-        self.dispatch(Typed(call, self.result_type(pending.function, args)))
+        self.dispatch(Typed(call, self.result_type(pending.function, args), " ".join(pending.source)))
 
     def result_type(self, function: Typed, args: List[Typed]) -> TypeSignature:
         sig = function.type_sig
@@ -246,7 +253,8 @@ def to_value(pending: Pending) -> Typed:
     operands: List[Optional[Expression]] = [arg.exp for arg in pending.left + pending.right]
     open_params = sig.params[len(operands):]
     operands += [None] * len(open_params)
-    return Typed(PartialCall(pending.function.exp, operands), TypeSignatureFunction(open_params, sig.return_type))
+    return Typed(PartialCall(pending.function.exp, operands), TypeSignatureFunction(open_params, sig.return_type),
+                 " ".join(pending.source))
 
 
 def is_pipe(atom: Expression) -> bool:
@@ -255,16 +263,16 @@ def is_pipe(atom: Expression) -> bool:
 
 def resolve_atom(atom: Expression, scope: Scope, type_aliases: TypeAliases) -> Typed:
     if isinstance(atom, PrimitiveExpression):
-        return Typed(atom, derive_type(atom))
+        return Typed(atom, derive_type(atom), describe(atom))
     if isinstance(atom, Variable):
         if atom.name not in scope:
             raise TypeCheckException(f"Unknown name `{atom.name}`.")
-        return Typed(atom, scope[atom.name])
+        return Typed(atom, scope[atom.name], atom.name)
     if isinstance(atom, Parenthesized):
         inner = resolve_expression(atom.inner, scope, type_aliases)
         if isinstance(atom.inner, Variable) and isinstance(inner.type_sig, TypeSignatureFunction):
-            return Typed(inner.exp, replace(inner.type_sig, left_arity=0))
-        return replace(inner, source=describe(atom.inner))
+            return Typed(inner.exp, replace(inner.type_sig, left_arity=0), describe(atom))
+        return replace(inner, source=describe(atom))
     raise UbiquefixException(f"Unexpected atom: {atom}")
 
 

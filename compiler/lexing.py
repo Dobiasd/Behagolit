@@ -15,8 +15,9 @@ INDENTATION = 4
 
 @dataclass(frozen=True)
 class Token:
-    # The source line, only for error messages. It does not take part in comparisons.
+    # The source position, only for error messages. It does not take part in comparisons.
     line: int = field(default=0, compare=False, repr=False, kw_only=True)
+    column: int = field(default=0, compare=False, repr=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -118,11 +119,11 @@ SYMBOLS: Dict[str, Callable[..., Token]] = {
     "->": Arrow, "|": VerticalBar,
 }
 
-WORDS: Dict[str, Callable[[int], Token]] = {
-    "true": lambda line: BoolConstant(True, line=line),
-    "false": lambda line: BoolConstant(False, line=line),
-    "none": lambda line: NoneConstant(line=line),
-    "_": lambda line: Hole(line=line),
+WORDS: Dict[str, Callable[..., Token]] = {
+    "true": lambda **pos: BoolConstant(True, **pos),
+    "false": lambda **pos: BoolConstant(False, **pos),
+    "none": NoneConstant,
+    "_": Hole,
 }
 
 
@@ -132,19 +133,20 @@ def lex_line(text: str, line: int) -> List[Token]:
     while pos < len(text):
         match = TOKEN_PATTERN.match(text, pos)
         if match is None:
-            raise ParseException(f"Unexpected character: {text[pos]}", line)
+            raise ParseException(f"Unexpected character: {text[pos]}", line, column=pos + 1)
+        position = {"line": line, "column": pos + 1}
         pos = match.end()
         kind, lexeme = match.lastgroup, match.group()
         if kind == "string":
-            tokens.append(StringConstant(lexeme[1:-1].encode().decode("unicode_escape"), line=line))
+            tokens.append(StringConstant(lexeme[1:-1].encode().decode("unicode_escape"), **position))
         elif kind == "integer":
-            tokens.append(IntegerConstant(int(lexeme), line=line))
+            tokens.append(IntegerConstant(int(lexeme), **position))
         elif kind == "word":
             make_word = WORDS.get(lexeme)
-            tokens.append(Name(lexeme, line=line) if make_word is None else make_word(line))
+            tokens.append(Name(lexeme, **position) if make_word is None else make_word(**position))
         elif kind == "symbol":
-            symbol_type = SYMBOLS.get(lexeme)
-            tokens.append(Name(lexeme, line=line) if symbol_type is None else symbol_type(line=line))
+            make_symbol = SYMBOLS.get(lexeme)
+            tokens.append(Name(lexeme, **position) if make_symbol is None else make_symbol(**position))
     return tokens
 
 
@@ -171,6 +173,6 @@ def lex(source: str) -> List[Token]:
             tokens += [ScopeClose(line=line) for _ in range(level - new_level)]
         level = new_level
         tokens += line_tokens
-        tokens.append(Semicolon(line=line))
+        tokens.append(Semicolon(line=line, column=len(text) + 1))
     tokens += [ScopeClose(line=len(source.split("\n"))) for _ in range(level)]
     return tokens
