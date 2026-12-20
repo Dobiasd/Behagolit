@@ -49,8 +49,7 @@ python3 -m compiler examples/sum_of_squares.bhg
 python3 -m unittest compiler/test_interpretation.py
 ```
 
-The interpreter is a Python prototype. It currently evaluates eagerly (except `ifElse`) and does not yet check side
-effects.
+The interpreter is a Python prototype. It evaluates lazily (call-by-need).
 
 ## Etymology
 

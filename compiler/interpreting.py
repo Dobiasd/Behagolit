@@ -45,7 +45,8 @@ class Thunk:
 
     def force(self) -> Value:
         if not self.done:
-            assert self.compute is not None
+            if self.compute is None:
+                raise BehagolitError("A value depends on itself (infinite loop).")
             compute, self.compute = self.compute, None  # also releases the captured environment
             self.value = compute()
             self.done = True

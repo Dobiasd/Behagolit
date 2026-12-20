@@ -457,6 +457,9 @@ take:IntList n:Integer xs:IntList = ifElse (n == 0) none (IntListElem (IntListEl
         self.assertEqual(value(1), run_source("first:Integer a:Integer b:Integer = a", "first 1 (1 / 0)"))
         self.assertEqual(value(False), run_source("", "false and (1 / 0 == 0)"))
 
+    def test_value_depending_on_itself(self) -> None:
+        self.assertRaises(BehagolitError, run_source, "x:Integer = x + 1", "x")
+
     def test_runtime_error_for_wrong_union_option(self) -> None:
         with self.assertRaises(BehagolitError) as context:
             run_source(INT_LIST, "IntListElem.head (IntListElem.tail oneTwoThree |> IntListElem.tail |> IntListElem.tail)")

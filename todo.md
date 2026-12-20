@@ -1,10 +1,9 @@
 # todo
 
 - generics (type variables), and decide how ubiquefix resolution treats a result typed with an unresolved type variable
-- lazy evaluation (the interpreter is eager, except for `ifElse`)
 - check side effects in types (e.g., `main:None [IO]`)
 - unions: sound narrowing (pattern matching) instead of the current loose check (a union can be passed where an option is expected)
-- error messages with column numbers (currently: line of the definition)
+- type errors with column numbers (currently: line of the definition, plus the source of the expression)
 - xor
 - avoid operator precedence completely: currently `1 + 2 * 3` is evaluated strictly left to right (= 9). Should mixing different operators without parentheses be a compile error instead?
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
