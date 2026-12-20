@@ -149,14 +149,14 @@ numbers filter (% 2 == 0) map (* 10) sum   # sections as arguments
 numbers (map square sum)                   # a section is a reusable pipeline
 numbers sum |> intToStr |> printLine       # |> feeds prefix functions
 numbers |> map square |> sum               # |> also works with infix and postfix functions
-numbers map (map square) sum               # type error: `map square` is (IntList -> IntList), not (Integer -> Integer)
+numbers map (map square) sum               # type error: `map square` is (List[Integer] -> List[Integer]), not (Integer -> Integer)
 1 upTo 15 mapToStr fizzBuzz joinedWith ", " |> printLine  # see examples/fizzbuzz.bhg
 ```
 
 Sections and the pipe make it possible to write a whole definition as a pipeline:
 
 ```
-sumOfSquares:(IntList _ -> Integer) = map square sum
+sumOfSquares:(List[Integer] _ -> Integer) = map square sum
 numbers sumOfSquares
 ```
 
@@ -228,7 +228,7 @@ types never choose the parse.
 - A function value as the left argument of an operator needs `|>` (`inc |> fwdCompose twice`). Passing functions
   to the right (`map`, `filter`, `fold`) is much more common, and rule 1 keeps that free of parentheses.
 - Sections don't need parentheses. That keeps one rule instead of two and allows point-free definitions like
-  `sumOfSquares:(IntList _ -> Integer) = map square sum`. A forgotten left argument still fails type checking,
+  `sumOfSquares:(List[Integer] _ -> Integer) = map square sum`. A forgotten left argument still fails type checking,
   and the error says why the expression became a function.
 
 ### Is it good?
