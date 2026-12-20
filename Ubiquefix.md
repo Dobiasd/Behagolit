@@ -164,7 +164,7 @@ numbers sumOfSquares
 ```
 
 A function at the start of an expression waits for its argument (rule 1). To use a function value as the left
-argument of an operator, pass it with `|>`:
+argument of an infix function, pass it with `|>`:
 
 ```
 fwdCompose:(Integer -> Integer) f:(Integer -> Integer) _ g:(Integer -> Integer) = composition
@@ -214,7 +214,7 @@ types never choose the parse.
 - F# and Elixir: the pipe operator `|>`. Like in Elixir, it fills the first parameter, so `x |> f a` is `f x a`.
 - [Smalltalk](https://en.wikipedia.org/wiki/Smalltalk): unary messages are postfix (`3 squared printString`), and
   binary operators are evaluated left to right without precedence (`1 + 2 * 3` is `9`). Behagolit used to do
-  that, too, but now follows math for its built-in operators.
+  that, too, but now follows math for its operators.
 - [Prolog](https://www.swi-prolog.org/pldoc/man?predicate=op/3): `op/3` declares prefix, infix, or postfix operators
   per name, including words.
 - An early sketch of this repository wrote directional types as `f: res <- A <- B <- C`. The `_` in
@@ -240,7 +240,7 @@ types never choose the parse.
 - A function returned by a call takes left arguments only if they're there, so sections only come from names
   written in the expression.
 - Every definition needs a type annotation; there is no type inference.
-- A function value as the left argument of an operator needs `|>` (`inc |> fwdCompose twice`). Passing functions
+- A function value as the left argument of an infix function needs `|>` (`inc |> fwdCompose twice`). Passing functions
   to the right (`map`, `filter`, `fold`) is much more common, and rule 1 keeps that free of parentheses.
 - Sections don't need parentheses. That keeps one rule instead of two and allows point-free definitions like
   `sumOfSquares:(List[Integer] _ -> Integer) = map square sum`. A forgotten left argument still fails type checking,

@@ -243,6 +243,7 @@ withDigit:Integer x:Integer = x <+> 1
         self.assertRaises(ParseException, run_source, "+++:Integer a:Integer = a", "1")
         self.assertRaises(ParseException, run_source, "<<:Integer a:Integer b:Integer _ = a", "1")
         self.assertRaises(ParseException, run_source, "f:Integer ++:Integer = 1", "1")
+        self.assertRaises(ParseException, run_source, "|>:Integer a:Integer _ b:Integer = a", "1")
 
     def test_named_functions_bind_tighter_than_operators(self) -> None:
         self.assertEqual(value(13), run_source("", "1 + 1 upTo 3 sum * 2"))
@@ -558,7 +559,8 @@ area:Integer s:Shape _ = s Shape.match circle rect (* 1) 0
         self.assertRaises(TypeCheckException, run_source,
                           source + 'main:None = twice say\n    say:None ! Output n:None = printLine "x"')
         # A pure function can be passed, too.
-        self.assertEqual(value(None), run_source(source + "nothing:None n:None = n", "twice nothing"))
+        self.assertEqual(value(None), run_source(source + "nothing:None n:None = n\npure:None = twice nothing", "pure"))
+        self.assertEqual(value(None), run_source("pure:None = 1 upTo 3 forEach (const none)", "pure"))
         # Inside, `e` is just a name: printing directly is not covered by it.
         self.assertRaises(TypeCheckException, run_source,
                           'bad:None ! e f:(None -> None ! e) = f none then (printLine "x")')
@@ -571,6 +573,12 @@ area:Integer s:Shape _ = s Shape.match circle rect (* 1) 0
                "ignore:None s:String = none\n"
         self.assertRaises(TypeCheckException, run_source, both + "main:None ! Output = both out in")
         self.assertEqual("x\n", self.run_with_input(both + "main:None ! Input, Output = both out in", "a\n"))
+
+    def test_sections_keep_effect_variables_open(self) -> None:
+        self.assertRaises(TypeCheckException, run_source, "bad:(List[String] _ -> None) = forEach printLine")
+        source = 'printAll:(List[String] _ -> None ! Output) = forEach printLine\n' \
+                 'main:None ! Output = 1 upTo 3 map intToStr printAll'
+        self.assertEqual("1\n2\n3\n", self.run_printing(source))
 
     def test_for_each_has_the_effects_of_its_function(self) -> None:
         source = "main:None ! Input, Output = 1 upTo 2 forEach echo\n" \

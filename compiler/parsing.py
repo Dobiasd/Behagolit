@@ -29,6 +29,10 @@ class StructField:
     type_sig: TypeSignature
 
 
+# Operator-like names with a fixed meaning in the syntax.
+RESERVED_OPERATORS = {"|>"}
+
+
 def is_type_variable(name: str) -> bool:
     return name[0].islower()
 
@@ -191,6 +195,8 @@ class Parser:
                                      line)
             return name, Constant(sub_definitions, body, return_type, line=line, effects=effects)
         sig = TypeSignatureFunction(param_types, return_type, left_arity or 0, effects)
+        if name in RESERVED_OPERATORS:
+            raise ParseException(f"`{name}` is reserved and can't be defined.", line)
         if is_operator(name) and (left_arity != 1 or len(params) != 2):
             raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.", line)
         for param in params:
