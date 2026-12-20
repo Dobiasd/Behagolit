@@ -118,7 +118,7 @@ class Parser:
         return TypeSignatureFunction(params, return_type, left_arity or 0, effects)
 
     def effects(self) -> FrozenSet[str]:
-        """`! IO` after a return type."""
+        """`! Output` after a return type."""
         if not self.at(Bang):
             return frozenset()
         self.next()

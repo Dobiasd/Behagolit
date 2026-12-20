@@ -35,7 +35,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Dict, FrozenSet, List, Optional, Sequence, Set
 
-from .built_ins import built_in_types, PRECEDENCE
+from .built_ins import default_environment, PRECEDENCE
 from .errors import TypeCheckException, UbiquefixException, BehagolitError
 from .expressions import Expression, Definition, Constant, CompoundFunction, PrimitiveFunction, Juxtaposition, \
     Parenthesized, Variable, PrimitiveExpression, Call, PartialCall, Section
@@ -392,8 +392,11 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, types: T
 
 def global_scope(definitions: Dict[str, Definition]) -> Scope:
     """Every global definition is generic in all its type variables."""
-    scope = {name: ScopeEntry(sig, frozenset(type_variables(sig)), precedence=PRECEDENCE.get(name))
-             for name, sig in built_in_types().items()}
+    scope = {}
+    for name, definition in default_environment().items():
+        sig = definition_type(definition)
+        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition),
+                                 PRECEDENCE.get(name))
     for name, definition in definitions.items():
         sig = definition_type(definition)
         scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition))

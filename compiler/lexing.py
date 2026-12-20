@@ -97,7 +97,7 @@ class VerticalBar(Token):
 
 @dataclass(frozen=True)
 class Bang(Token):
-    """`!`, followed by the effects of a function, e.g. `(String -> None ! IO)`."""
+    """`!`, followed by the effects of a function, e.g. `(String -> None ! Output)`."""
 
 
 @dataclass(frozen=True)

@@ -25,7 +25,7 @@ Everything here is experimental, intended for my learning and entertainment, and
 ## Example
 
 ```
-main:None ! IO = 1 upTo 4 map square sum |> intToStr |> printLine
+main:None ! Output = 1 upTo 4 map square sum |> intToStr |> printLine
 
 square:Integer x:Integer = x * x
 ```
@@ -47,19 +47,24 @@ Types start with an uppercase letter, type variables (generics) with a lowercase
 
 ## Effects
 
-A definition that has side effects declares them with `!` after its type: `main:None ! IO`. Function types carry their
-effects, too: `forEach` from the prelude takes an `(a -> None ! IO)`. The type checker rejects undeclared effects,
-and a function with an effect can't be passed where a pure function is expected (so `xs map printLine` is an error).
+A definition that has side effects declares them with `!` after its type: `main:None ! Input, Output`. There are
+two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Function types carry their effects, too:
+`forEach` from the prelude takes an `(a -> None ! Output)`. The type checker rejects undeclared effects, and a
+function with an effect can't be passed where a pure function is expected (so `xs map printLine` is an error).
 
 Because evaluation is lazy, the order of effects is explicit: `a then b` evaluates `a`, then `b`.
 
 ```
-main:None ! IO = greet "Ada" then (1 upTo 3 map intToStr forEach printLine)
-    greet:None ! IO name:String = concat "Hello, " name |> printLine
+main:None ! Input, Output = printLine "Your name?" then (readLine |> greet)
+    greet:None ! Output name:String = concat "Hello, " name |> printLine
 ```
 
-An effectful constant (e.g. `hello:None ! IO = printLine "Hello"`) is evaluated each time it is used, not once.
-Creating a section or a partial application has no effect; calling it later does.
+An argument is evaluated at most once, so `greet` can use `name` several times and the line is read only once.
+An effectful constant (e.g. `line:String ! Input = readLine`) is evaluated each time it is used, though: using
+`line` twice reads two lines. Creating a section or a partial application has no effect; calling it later does.
+
+`readLines` is the lazy list of all remaining input lines:
+`readLines map strToInt sum |> intToStr |> printLine` prints the sum of the numbers in the input.
 
 ## Usage
 

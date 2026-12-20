@@ -36,13 +36,13 @@ class TypeSignatureFunction(TypeSignature):
     # It describes how a name is applied (its "shape"), not what the function is,
     # so it does not take part in type equality.
     left_arity: int = field(default=0, compare=False)
-    # Side effects that happen when the function is called, e.g. {"IO"}.
+    # Side effects that happen when the function is called, e.g. {"Output"}.
     effects: FrozenSet[str] = frozenset()
 
 
 BUILT_IN_TYPES = ["Integer", "String", "Boolean", "None"]
 
-KNOWN_EFFECTS = ["IO"]
+KNOWN_EFFECTS = ["Input", "Output"]
 
 
 def effects_to_str(effects: FrozenSet[str]) -> str:

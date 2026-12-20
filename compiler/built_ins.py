@@ -1,9 +1,10 @@
 """The built-in functions, implemented in Python."""
 
+import sys
 from typing import Callable, Dict, FrozenSet, List
 
 from .errors import BehagolitError
-from .expressions import PrimitiveFunction, Definition
+from .expressions import PrimitiveFunction, Definition, Constant, Call, Variable
 from .interpreting import Value, Thunk, StructValue, equal
 from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, TypeVariable
 
@@ -11,6 +12,8 @@ INTEGER = TypeSignaturePrimitive("Integer")
 STRING = TypeSignaturePrimitive("String")
 BOOLEAN = TypeSignaturePrimitive("Boolean")
 NONE = TypeSignaturePrimitive("None")
+INPUT = frozenset({"Input"})
+OUTPUT = frozenset({"Output"})
 A = TypeVariable("a")
 B = TypeVariable("b")
 
@@ -62,6 +65,39 @@ def logical_or(a: Thunk, b: Thunk) -> Value:
     return as_bool(a.force()) or as_bool(b.force())
 
 
+def read_line() -> Value:
+    line = sys.stdin.readline()
+    if not line:
+        raise BehagolitError("`readLine`: There is no more input.")
+    return line.removesuffix("\n")
+
+
+def read_lines() -> Value:
+    """A lazy list (`Node`s from the prelude) of the remaining lines. Each line is read when it's needed."""
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    return StructValue("Node", {"head": Thunk.of(line.removesuffix("\n")), "tail": Thunk(read_lines)})
+
+
+def str_to_int(text: Value) -> Value:
+    try:
+        return int(as_str(text).strip())
+    except ValueError:
+        raise BehagolitError(f"`strToInt`: \"{as_str(text)}\" is not an integer.") from None
+
+
+def built_in_constant(name: str, type_sig: TypeSignature, effects: FrozenSet[str],
+                      impl: Callable[[], Value]) -> Dict[str, Definition]:
+    """A constant implemented in Python, as a call of a hidden function without parameters.
+    (`#` can't be in a name written by the user.)"""
+    hidden = f"#{name}"
+    return {
+        hidden: PrimitiveFunction({}, fn([], type_sig, effects=effects), [], impl),
+        name: Constant({}, Call(Variable(hidden), []), type_sig, effects=effects),
+    }
+
+
 def fn(params: List[TypeSignature], ret: TypeSignature, left_arity: int = 0,
        effects: FrozenSet[str] = frozenset()) -> TypeSignatureFunction:
     return TypeSignatureFunction(params, ret, left_arity, effects)
@@ -82,7 +118,10 @@ def default_environment() -> Dict[str, Definition]:
     symbols = {"+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo", "<": "less", ">": "greater"}
 
     env: Dict[str, Definition] = {
-        "printLine": PrimitiveFunction({}, fn([STRING], NONE, effects=frozenset({"IO"})), ["message"], print_line),
+        "printLine": PrimitiveFunction({}, fn([STRING], NONE, effects=OUTPUT), ["message"], print_line),
+        **built_in_constant("readLine", STRING, INPUT, read_line),
+        **built_in_constant("readLines", TypeSignaturePrimitive("List", (STRING,)), INPUT, read_lines),
+        "strToInt": PrimitiveFunction({}, fn([STRING], INTEGER), ["text"], str_to_int),
         # `a then b` evaluates `a` (for its effects), then `b`.
         "then": PrimitiveFunction({}, fn([A, B], B, 1), ["first", "second"], then, lazy=True),
         "concat": PrimitiveFunction({}, fn([STRING, STRING], STRING), ["a", "b"],
@@ -111,7 +150,7 @@ PRECEDENCE = {"or": 1, "and": 2, "==": 3, "<": 3, ">": 3, "+": 4, "-": 4, "*": 5
 
 def built_in_types() -> Dict[str, TypeSignature]:
     return {name: definition.type_sig for name, definition in default_environment().items()
-            if isinstance(definition, PrimitiveFunction)}
+            if isinstance(definition, (PrimitiveFunction, Constant))}
 
 
 def struct_constructor(type_name: str, field_names: List[str]) -> Callable[..., Value]:

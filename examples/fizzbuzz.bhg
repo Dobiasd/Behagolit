@@ -1,6 +1,6 @@
 # FizzBuzz from 1 to 15, showing infix functions, the pipe, and the generic `map` from the prelude.
 
-main:None ! IO = 1 upTo 15 map fizzBuzz joinedWith ", " |> printLine
+main:None ! Output = 1 upTo 15 map fizzBuzz joinedWith ", " |> printLine
 
 # `divisibleBy` is infix. `n divisibleBy 3` reads like a sentence.
 divisibleBy:Boolean n:Integer _ d:Integer = n % d == 0

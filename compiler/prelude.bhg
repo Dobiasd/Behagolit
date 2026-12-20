@@ -42,4 +42,4 @@ joinedWith:String xs:List[String] _ separator:String = ifElse (xs isEmpty) "" (x
     appendWithSeparator:String acc:String _ x:String = concat (concat acc separator) x
 
 # `xs forEach printLine` calls `printLine` for each element, in order.
-forEach:None ! IO xs:List[a] _ f:(a -> None ! IO) = ifElse (xs isEmpty) none (f (Node.head xs) then ((Node.tail xs) forEach f))
+forEach:None ! Output xs:List[a] _ f:(a -> None ! Output) = ifElse (xs isEmpty) none (f (Node.head xs) then ((Node.tail xs) forEach f))

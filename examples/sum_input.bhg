@@ -1,0 +1,4 @@
+# Reads numbers, one per line, until the end of the input, and prints their sum.
+# Try: seq 1 10 | python3 -m compiler examples/sum_input.bhg
+
+main:None ! Input, Output = readLines map strToInt sum |> intToStr |> printLine

@@ -136,7 +136,9 @@ def delay(exp: Expression, env: Environment) -> Thunk:
     if isinstance(exp, PrimitiveExpression):
         return Thunk.of(exp.value)
     if isinstance(exp, Variable):
-        return env.lookup(exp.name)
+        thunk = env.lookup(exp.name)
+        # An argument is evaluated at most once, even if it's an effectful constant.
+        return thunk if thunk.memoize else Thunk(thunk.force)
     return Thunk(lambda: evaluate(exp, env))
 
 

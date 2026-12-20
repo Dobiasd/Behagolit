@@ -20,4 +20,4 @@ jobs:
         run: |
           find compiler -iname "*.py" | grep -v -e "__init__.py" | xargs -L 1 mypy --strict
           python3 -m unittest compiler/test_interpretation.py
-          for example in examples/*.bhg; do python3 -m compiler "$example"; done
+          for example in examples/*.bhg; do python3 -m compiler "$example" < /dev/null; done

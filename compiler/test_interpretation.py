@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import unittest
+import unittest.mock
 from typing import Any, Optional
 
 from .expressions import PrimitiveExpression, Variable, Constant, Juxtaposition, Parenthesized, Call, PartialCall
@@ -156,7 +157,7 @@ foo:(Integer -> Integer) x:Integer = helper
 
     def test_more_complex_higher_order_functions(self) -> None:
         source = """
-main:None ! IO = printLine message
+main:None ! Output = printLine message
 message:String = concat "Hello, world!" (concat "\\n" answerSentence)
     answerSentence:String = tellFact "answer" theAnswer
         tellFact:String name:String value:String = concat "The " (concat name (concat " is: " value))
@@ -403,7 +404,7 @@ strLength:Integer xs:StrList = 0
     def test_main(self) -> None:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            self.assertEqual(value(None), run_source('main:None ! IO = printLine "hi"'))
+            self.assertEqual(value(None), run_source('main:None ! Output = printLine "hi"'))
         self.assertEqual("hi\n", output.getvalue())
 
     def test_examples(self) -> None:
@@ -412,13 +413,14 @@ strLength:Integer xs:StrList = 0
             "sum_of_squares.bhg": "30\n",
             "fizzbuzz.bhg": "1, 2, Fizz, 4, Buzz, Fizz, 7, 8, Fizz, Buzz, 11, Fizz, 13, 14, FizzBuzz\n",
             "greeting.bhg": "Hello, Ada\nSquares:\n1\n4\n9\n",
+            "sum_input.bhg": "0\n",
         }
         self.assertEqual(set(expected), {f for f in os.listdir(examples_dir) if f.endswith(".bhg")})
         for file_name, expected_output in expected.items():
             with open(os.path.join(examples_dir, file_name), encoding="utf-8") as file:
                 source = file.read()
             output = io.StringIO()
-            with contextlib.redirect_stdout(output):
+            with contextlib.redirect_stdout(output), unittest.mock.patch("sys.stdin", io.StringIO("")):
                 run_source(source)
             self.assertEqual(expected_output, output.getvalue(), file_name)
 
@@ -433,7 +435,7 @@ strLength:Integer xs:StrList = 0
         self.assertEqual([Semicolon, ScopeOpen, Semicolon, ScopeClose, Semicolon],
                          [type(t) for t in tokens if isinstance(t, (Semicolon, ScopeOpen, ScopeClose))])
         source = """
-main:None ! IO = x |> concat y |> printLine
+main:None ! Output = x |> concat y |> printLine
     x:String = "a # b"
 
     # The blank line and the comment do not end the block.
@@ -563,52 +565,89 @@ subtracting:(Integer _ -> Integer) n:Integer = - n
     def test_effects_must_be_declared(self) -> None:
         with self.assertRaises(TypeCheckException) as context:
             run_source('greet:None = printLine "hi"')
-        self.assertEqual("line 1, in `greet`: `greet` has the effect IO, but does not declare it. "
-                         "Add `! IO` after its type.", str(context.exception))
+        self.assertEqual("line 1, in `greet`: `greet` has the effect Output, but does not declare it. "
+                         "Add `! Output` after its type.", str(context.exception))
         # Using an effectful constant or calling an effectful function has the effect, too.
-        self.assertRaises(TypeCheckException, run_source, 'greet:None ! IO = printLine "hi"\nmain:None = greet')
-        self.assertRaises(TypeCheckException, run_source, 'shout:None ! IO s:String = printLine s\n'
+        self.assertRaises(TypeCheckException, run_source, 'greet:None ! Output = printLine "hi"\nmain:None = greet')
+        self.assertRaises(TypeCheckException, run_source, 'shout:None ! Output s:String = printLine s\n'
                                                           'main:None = shout "hi"')
         self.assertRaises(ParseException, run_source, 'main:None ! Nonsense = none')
 
     def test_effectful_functions_do_not_fit_pure_function_types(self) -> None:
-        self.assertRaises(TypeCheckException, run_source, 'main:None ! IO = 1 upTo 3 map intToStr map printLine')
+        self.assertRaises(TypeCheckException, run_source, 'main:None ! Output = 1 upTo 3 map intToStr map printLine')
         self.assertEqual("1\n2\n3\n",
-                         self.run_printing('main:None ! IO = 1 upTo 3 map intToStr forEach printLine'))
+                         self.run_printing('main:None ! Output = 1 upTo 3 map intToStr forEach printLine'))
 
     def test_sections_and_partial_applications_keep_effects_for_later(self) -> None:
         # Creating a section does not run its effects, so `printSuccessor` is a pure constant.
         # The effect is part of its type, and happens when it's called.
         source = """
-printSuccessor:(Integer _ -> None ! IO) = + 1 |> intToStr |> printLine
-main:None ! IO = 1 upTo 2 forEach printSuccessor
+printSuccessor:(Integer _ -> None ! Output) = + 1 |> intToStr |> printLine
+main:None ! Output = 1 upTo 2 forEach printSuccessor
 """
         self.assertEqual("2\n3\n", self.run_printing(source))
         self.assertRaises(TypeCheckException, run_source, "bad:(Integer _ -> None) = + 1 |> intToStr |> printLine")
         self.assertRaises(TypeCheckException, run_source, "bad:(String -> None) = printLine")
-        source = 'printLater:(String -> None ! IO) = printLine\nmain:None ! IO = "a" |> printLater'
+        source = 'printLater:(String -> None ! Output) = printLine\nmain:None ! Output = "a" |> printLater'
         self.assertEqual("a\n", self.run_printing(source))
 
     def test_effects_survive_generics_structs_and_parentheses(self) -> None:
         for source in ['main:None = 1 upTo 3 map intToStr forEach printLine',
                        'id:a x:a = x\nmain:None = id printLine "x"',
-                       'Box := struct f:(String -> None ! IO)\nmain:None = Box.f (Box printLine) "x"',
-                       'getLogger:(String -> None ! IO) ! IO = printLine "init" then printLine\n'
-                       'main:(String -> None ! IO) = (getLogger)']:
+                       'Box := struct f:(String -> None ! Output)\nmain:None = Box.f (Box printLine) "x"',
+                       'getLogger:(String -> None ! Output) ! Output = printLine "init" then printLine\n'
+                       'main:(String -> None ! Output) = (getLogger)']:
             with self.subTest(source=source):
                 self.assertRaises(TypeCheckException, run_source, source)
 
     def test_then_without_parentheses(self) -> None:
         # `then` takes the bare `printLine` (rule 1) and returns it after printing "a". Then it takes "b".
-        source = 'main:None ! IO = printLine "a" then printLine "b"'
+        source = 'main:None ! Output = printLine "a" then printLine "b"'
         self.assertEqual('[[then [printLine "a"] printLine] "b"]',
                          resolved(source, 'printLine "a" then printLine "b"'))
         self.assertEqual("a\nb\n", self.run_printing(source))
 
+    def run_with_input(self, source: str, stdin: str) -> str:
+        with unittest.mock.patch("sys.stdin", io.StringIO(stdin)):
+            return self.run_printing(source)
+
+    def test_read_once_and_use_twice(self) -> None:
+        # The prompt comes first (`then`). Passing the read line to a function reads it once.
+        source = """
+main:None ! Input, Output = printLine "Name?" then (readLine |> greetTwice)
+greetTwice:None ! Output name:String = printLine (concat "Hi " name) then (printLine (concat "Bye " name))
+"""
+        self.assertEqual("Name?\nHi Ada\nBye Ada\n", self.run_with_input(source, "Ada\nBob\n"))
+
+    def test_effectful_constants_read_on_each_use(self) -> None:
+        source = """
+main:None ! Input, Output = printLine line then (printLine line)
+line:String ! Input = readLine
+"""
+        self.assertEqual("a\nb\n", self.run_with_input(source, "a\nb\n"))
+
+    def test_read_lines(self) -> None:
+        source = "main:None ! Input, Output = readLines map strToInt sum |> intToStr |> printLine"
+        self.assertEqual("6\n", self.run_with_input(source, "1\n2\n3\n"))
+        self.assertEqual("0\n", self.run_with_input(source, ""))
+
+    def test_reading_errors(self) -> None:
+        with self.assertRaises(BehagolitError) as context:
+            self.run_with_input('main:None ! Input, Output = readLine |> printLine', "")
+        self.assertEqual("`readLine`: There is no more input.", str(context.exception))
+        with self.assertRaises(BehagolitError) as context:
+            self.run_with_input('main:None ! Input, Output = readLine |> strToInt |> intToStr |> printLine', "x\n")
+        self.assertEqual('`strToInt`: "x" is not an integer.', str(context.exception))
+
+    def test_input_and_output_are_separate_effects(self) -> None:
+        self.assertRaises(TypeCheckException, run_source, 'main:None ! Output = readLine |> printLine')
+        self.assertRaises(TypeCheckException, run_source, 'main:None ! Input = readLine |> printLine')
+        self.assertRaises(TypeCheckException, run_source, 'name:String = readLine')
+
     def test_then(self) -> None:
         source = """
-main:None ! IO = greet then (printLine "Bye") then greet
-    greet:None ! IO = printLine "Hello"
+main:None ! Output = greet then (printLine "Bye") then greet
+    greet:None ! Output = printLine "Hello"
 """
         # An effectful constant is evaluated each time it is used.
         self.assertEqual("Hello\nBye\nHello\n", self.run_printing(source))
