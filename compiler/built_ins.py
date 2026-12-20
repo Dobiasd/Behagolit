@@ -1,11 +1,14 @@
 """The built-in functions, implemented in Python."""
 
 import sys
-from typing import Callable, Dict, FrozenSet, List
+from typing import TYPE_CHECKING, Callable, Dict, FrozenSet, List
+
+if TYPE_CHECKING:
+    from .type_checking import TypeDefinitions
 
 from .errors import BehagolitError
 from .expressions import PrimitiveFunction, Definition, Constant, Call, Variable
-from .interpreting import Value, Thunk, StructValue, equal
+from .interpreting import Value, Thunk, StructValue, Function, as_function, equal
 from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, TypeVariable
 
 INTEGER = TypeSignaturePrimitive("Integer")
@@ -160,6 +163,44 @@ def struct_constructor(type_name: str, field_names: List[str]) -> Callable[..., 
         return StructValue(type_name, dict(zip(field_names, args)))
 
     return construct
+
+
+def union_matcher(union_name: str, options: List[TypeSignature], kinds: List[str],
+                  types: "TypeDefinitions") -> Callable[..., Value]:
+    """See `parsing.union_match`."""
+
+    def is_option(value: Value, option: TypeSignature) -> bool:
+        if isinstance(option, TypeSignatureFunction):
+            return isinstance(value, Function)
+        if not isinstance(option, TypeSignaturePrimitive):
+            return False
+        checks: Dict[str, Callable[[Value], bool]] = {
+            "None": lambda v: v is None,
+            "Integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "String": lambda v: isinstance(v, str),
+            "Boolean": lambda v: isinstance(v, bool),
+        }
+        if option.name in checks:
+            return checks[option.name](value)
+        definition = types[option.name]
+        if definition.options is not None:
+            return any(is_option(value, o) for o in definition.options)
+        return isinstance(value, StructValue) and value.type_name == option.name
+
+    def match(value: Thunk, *branches: Thunk) -> Value:
+        forced = value.force()
+        for option, kind, branch in zip(options, kinds, branches):
+            if is_option(forced, option):
+                if kind == "value":
+                    return branch.force()
+                function = as_function(branch.force())
+                if kind == "fields":
+                    assert isinstance(forced, StructValue)
+                    return function.apply(list(forced.fields.values()))
+                return function.apply([Thunk.of(forced)])
+        raise BehagolitError(f"`{union_name}.match`: The value is none of the options.")
+
+    return match
 
 
 def struct_accessor(type_name: str, field_name: str) -> Callable[[Value], Value]:

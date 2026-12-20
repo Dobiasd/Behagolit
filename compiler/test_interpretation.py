@@ -21,8 +21,10 @@ IntList := union None | IntListElem
 oneTwoThree:IntList = IntListElem 1 (IntListElem 2 (IntListElem 3 none))
 square:Integer x:Integer = x * x
 squared:Integer x:Integer _ = x * x
-map:IntList xs:IntList _ f:(Integer -> Integer) = ifElse (xs == none) none (IntListElem (f (IntListElem.head xs)) ((IntListElem.tail xs) map f))
-sum:Integer xs:IntList _ = ifElse (xs == none) 0 ((IntListElem.head xs) + ((IntListElem.tail xs) sum))
+map:IntList xs:IntList _ f:(Integer -> Integer) = xs IntList.match none mapElem
+    mapElem:IntList x:Integer rest:IntList = IntListElem (f x) (rest map f)
+sum:Integer xs:IntList _ = xs IntList.match 0 sumElem
+    sumElem:Integer x:Integer rest:IntList = x + rest sum
 """
 
 
@@ -174,8 +176,10 @@ TwoDigitNumber := struct tens:Integer ones:Integer
 IntListElem := struct head:Integer tail:IntList
 IntList := union None | IntListElem
 sum:Integer xs:IntList = foldr plus 0 xs
-foldr:Integer f:(Integer, Integer -> Integer) acc:Integer xs:IntList = ifElse (equal xs none) acc (f (IntListElem.head xs) (foldr f acc (IntListElem.tail xs)))
-map:IntList xs:IntList f:(Integer -> Integer) = ifElse (equal xs none) none (IntListElem (f (IntListElem.head xs)) (map (IntListElem.tail xs) f))
+foldr:Integer f:(Integer, Integer -> Integer) acc:Integer xs:IntList = xs IntList.match acc foldElem
+    foldElem:Integer x:Integer rest:IntList = f x (foldr f acc rest)
+map:IntList xs:IntList f:(Integer -> Integer) = xs IntList.match none mapElem
+    mapElem:IntList x:Integer rest:IntList = IntListElem (f x) (map rest f)
 square:Integer x:Integer = multiply x x"""
         self.assertEqual(value("Hello, world!\nThe answer is: 42"), run_source(source, "message"))
 
@@ -264,7 +268,8 @@ square:Integer x:Integer = multiply x x"""
 
     def test_infix_parameter_passed_on_bare(self) -> None:
         source = INT_LIST + """
-fold:Integer xs:IntList _ f:(Integer _ Integer -> Integer) acc:Integer = ifElse (xs == none) acc ((IntListElem.tail xs) fold f (acc f (IntListElem.head xs)))
+fold:Integer xs:IntList _ f:(Integer _ Integer -> Integer) acc:Integer = xs IntList.match acc foldElem
+    foldElem:Integer x:Integer rest:IntList = rest fold f (acc f x)
 """
         self.assertEqual(value(6), run_source(source, "oneTwoThree fold * 1"))
         self.assertEqual(value(-6), run_source(source, "oneTwoThree fold - 0"))
@@ -323,9 +328,8 @@ applyPrefix:Integer f:(Integer, Integer -> Integer) = f 40 2
         self.assertEqual(value(True), run_source("", "9 (% 3 == 0)"))
         self.assertEqual(value(15), run_source("", "7 (* 2 + 1)"))
         source = INT_LIST + """
-filter:IntList xs:IntList _ p:(Integer -> Boolean) = ifElse (xs == none) none (ifElse (p x) (IntListElem x rest) rest)
-    x:Integer = IntListElem.head xs
-    rest:IntList = (IntListElem.tail xs) filter p
+filter:IntList xs:IntList _ p:(Integer -> Boolean) = xs IntList.match none filterElem
+    filterElem:IntList x:Integer rest:IntList = ifElse (p x) (IntListElem x (rest filter p)) (rest filter p)
 sumOfSquares:(IntList _ -> Integer) = map square sum
 """
         self.assertEqual(value(4), run_source(source, "oneTwoThree filter (% 2 == 0) map square sum"))
@@ -473,7 +477,8 @@ g:Integer y:Integer = f 10
     def test_lazy_evaluation(self) -> None:
         source = INT_LIST + """
 ones:IntList = IntListElem 1 ones
-take:IntList n:Integer xs:IntList = ifElse (n == 0) none (IntListElem (IntListElem.head xs) (take (n - 1) (IntListElem.tail xs)))
+take:IntList n:Integer xs:IntList = ifElse (n == 0) none (xs IntList.match none takeElem)
+    takeElem:IntList x:Integer rest:IntList = IntListElem x (take (n - 1) rest)
 """
         self.assertEqual(value(3), run_source(source, "take 3 ones sum"))
         # Unused arguments are never evaluated.
@@ -483,17 +488,48 @@ take:IntList n:Integer xs:IntList = ifElse (n == 0) none (IntListElem (IntListEl
     def test_value_depending_on_itself(self) -> None:
         self.assertRaises(BehagolitError, run_source, "x:Integer = x + 1", "x")
 
-    def test_runtime_error_for_wrong_union_option(self) -> None:
-        with self.assertRaises(BehagolitError) as context:
-            run_source(INT_LIST, "IntListElem.head (IntListElem.tail oneTwoThree |> IntListElem.tail |> IntListElem.tail)")
-        self.assertEqual("`IntListElem.head` expects IntListElem, but got none.", str(context.exception))
+    def test_a_union_does_not_fit_its_options(self) -> None:
+        # `IntListElem.tail` returns an `IntList`, which may be `none`, so `IntListElem.head` can't take it.
+        with self.assertRaises(TypeCheckException) as context:
+            run_source(INT_LIST, "IntListElem.head (IntListElem.tail (IntListElem 1 none))")
+        self.assertEqual("line 1, column 18: `IntListElem.head` expects IntListElem as argument 1, "
+                         "but `(IntListElem.tail (IntListElem 1 none))` is IntList.", str(context.exception))
+        # An option fits its union, though.
+        self.assertEqual(value(None), run_source(INT_LIST + "empty:IntList = none", "empty"))
+
+    def test_union_match(self) -> None:
+        source = """
+Circle := struct radius:Integer
+Rect := struct width:Integer height:Integer
+Shape := union Circle | Rect | Integer | None
+area:Integer s:Shape _ = s Shape.match circle rect (* 1) 0
+    circle:Integer r:Integer = 3 * r * r
+    rect:Integer w:Integer h:Integer = w * h
+"""
+        self.assertEqual(value(12), run_source(source, "Circle 2 area"))
+        self.assertEqual(value(6), run_source(source, "Rect 2 3 area"))
+        self.assertEqual(value(5), run_source(source, "5 area"))
+        self.assertEqual(value(0), run_source(source, "none area"))
+        # The branches have to fit the options, and the result types have to fit each other.
+        self.assertRaises(TypeCheckException, run_source, source, "Circle 2 Shape.match (* 1) (* 1) (* 1) 0")
+        self.assertRaises(TypeCheckException, run_source, source, "5 Shape.match 0 (const 0) (* 1) \"x\"")
+        # Only the matching branch is evaluated.
+        self.assertEqual(value(1), run_source("", "1 upTo 1 List.match (1 / 0) const"))
+
+    def test_union_match_has_the_effects_of_its_branches(self) -> None:
+        source = """
+main:None {effects}= 1 upTo 2 List.match none printHead
+    printHead:None ! Output x:Integer rest:List[Integer] = intToStr x |> printLine
+"""
+        self.assertRaises(TypeCheckException, run_source, source.format(effects=""))
+        self.assertEqual("1\n", self.run_printing(source.format(effects="! Output ")))
 
     def test_prelude(self) -> None:
         self.assertEqual(value(55), run_source("square:Integer x:Integer = x * x", "1 upTo 5 map square sum"))
         self.assertEqual(value("1, 2, 3"), run_source("", "1 upTo 3 map intToStr joinedWith \", \""))
         self.assertEqual(value(5), run_source("", "1 upTo 10 filter (% 2 == 0) length"))
         self.assertEqual(value(24), run_source("", "1 upTo 4 fold * 1"))
-        self.assertEqual(value(4), run_source("", "1 upTo 4 reverse |> Node.head"))
+        self.assertEqual(value(4), run_source("", "1 upTo 4 reverse List.match 0 const"))
         self.assertEqual(value(6), run_source("", "1 upTo 5 take 2 append (1 upTo 2) sum"))
 
     def test_generic_functions(self) -> None:

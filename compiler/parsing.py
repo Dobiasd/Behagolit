@@ -7,9 +7,9 @@ by the ubiquefix resolution, because it depends on the shapes of the names.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Tuple, Type, TypeVar
+from typing import Dict, FrozenSet, List, Optional, Tuple, Type, TypeVar
 
-from .built_ins import struct_constructor, struct_accessor
+from .built_ins import struct_constructor, struct_accessor, union_matcher
 from .errors import ParseException
 from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunction, PrimitiveFunction, Constant, \
     Definition, Juxtaposition, Parenthesized
@@ -18,7 +18,7 @@ from .lexing import Token, Name, Assignment, StringConstant, IntegerConstant, Se
     ScopeClose, Hole, LeftBracket, RightBracket, Bang
 from .type_checking import TypeDefinition, TypeDefinitions
 from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, TypeVariable, \
-    KNOWN_EFFECTS
+    KNOWN_EFFECTS, substitute
 
 T = TypeVar("T", bound=Token)
 
@@ -34,9 +34,11 @@ def is_type_variable(name: str) -> bool:
 
 
 class Parser:
-    def __init__(self, tokens: List[Token]) -> None:
+    def __init__(self, tokens: List[Token], known_types: Optional[TypeDefinitions] = None) -> None:
         self.tokens = tokens
         self.pos = 0
+        # Types defined elsewhere (the prelude) that this program can use.
+        self.known_types = known_types or {}
 
     # --- token helpers
 
@@ -232,6 +234,7 @@ class Parser:
     def program(self) -> Tuple[Dict[str, Definition], TypeDefinitions]:
         definitions: Dict[str, Definition] = {}
         types: TypeDefinitions = {}
+        union_lines: Dict[str, int] = {}
         self.skip_semicolons()
         while self.peek() is not None:
             if self.at(ScopeOpen):
@@ -243,16 +246,21 @@ class Parser:
                     raise ParseException(f"The type `{name}` is defined twice.", line)
                 kind = self.expect(Name, "struct or union").value
                 if kind == "struct":
-                    types[name] = TypeDefinition(params)
-                    for definition_name, definition in struct_definitions(name, params, self.struct()).items():
+                    fields = self.struct()
+                    types[name] = TypeDefinition(params, fields=[(f.name, f.type_sig) for f in fields])
+                    for definition_name, definition in struct_definitions(name, params, fields).items():
                         add_unique(definitions, definition_name, definition, line)
                 elif kind == "union":
                     types[name] = TypeDefinition(params, self.union())
+                    union_lines[name] = line or 0
                 else:
                     raise ParseException(f"Expected struct or union, but found `{kind}`.", line)
             else:
                 add_unique(definitions, *self.definition())
             self.skip_semicolons()
+        all_types = self.known_types | types
+        for name, line in union_lines.items():
+            add_unique(definitions, f"{name}.match", union_match(name, all_types), line)
         return definitions, types
 
 
@@ -290,9 +298,40 @@ def struct_definitions(name: str, params: List[str], fields: List[StructField]) 
     return definitions
 
 
-def parse(tokens: List[Token]) -> Tuple[Dict[str, Definition], TypeDefinitions]:
-    """Parses a whole program into definitions and type definitions (structs and unions)."""
-    return Parser(tokens).program()
+def parse(tokens: List[Token], known_types: Optional[TypeDefinitions] = None) \
+        -> Tuple[Dict[str, Definition], TypeDefinitions]:
+    """Parses a whole program into definitions and type definitions (structs and unions).
+    `known_types` are types defined elsewhere (the prelude) that the program can use."""
+    return Parser(tokens, known_types).program()
+
+
+def union_match(name: str, types: TypeDefinitions) -> Definition:
+    """`U.match` for a union `U := union A | B ...`: `u U.match onA onB ...` gives the result of the branch of the
+    option `u` is. A branch gets the content of the option: a struct's fields as parameters, or the value itself
+    for other types. Options without content (`None`, structs without fields) take a plain value instead."""
+    definition = types[name]
+    assert definition.options is not None
+    result = TypeVariable(next(r for r in ["r", "result", "r1", "r2"] if r not in definition.params))
+    branch_types: List[TypeSignature] = []
+    all_effects = frozenset(KNOWN_EFFECTS)
+    kinds: List[str] = []
+    for option in definition.options:
+        option_definition = types.get(option.name) if isinstance(option, TypeSignaturePrimitive) else None
+        if option == TypeSignaturePrimitive("None") or (option_definition and option_definition.fields == []):
+            branch_types.append(result)
+            kinds.append("value")
+        elif isinstance(option, TypeSignaturePrimitive) and option_definition and option_definition.fields:
+            mapping = dict(zip(option_definition.params, option.args))
+            branch_types.append(TypeSignatureFunction(
+                [substitute(t, mapping) for _, t in option_definition.fields], result, effects=all_effects))
+            kinds.append("fields")
+        else:
+            branch_types.append(TypeSignatureFunction([option], result, effects=all_effects))
+            kinds.append("whole")
+    union_type = TypeSignaturePrimitive(name, tuple(TypeVariable(p) for p in definition.params))
+    sig = TypeSignatureFunction([union_type] + branch_types, result, 1)
+    return PrimitiveFunction({}, sig, ["value"] + [f"on{i + 1}" for i in range(len(branch_types))],
+                             union_matcher(name, definition.options, kinds, types), lazy=True, passes_effects=True)
 
 
 def parse_type(tokens: List[Token]) -> Tuple[TypeSignature, int]:

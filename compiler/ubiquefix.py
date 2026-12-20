@@ -53,6 +53,8 @@ class ScopeEntry:
     effects: FrozenSet[str] = frozenset()
     # Only for the built-in operators, see PRECEDENCE.
     precedence: Optional[int] = None
+    # See PrimitiveFunction.passes_effects.
+    passes_effects: bool = False
 
 
 Scope = Dict[str, ScopeEntry]
@@ -72,6 +74,8 @@ class Typed:
     effects: FrozenSet[str] = frozenset()
     # Set if it is a built-in operator written as a bare name, e.g. `+`, but not `(+)`.
     precedence: Optional[int] = None
+    # See PrimitiveFunction.passes_effects.
+    passes_effects: bool = False
 
     def shown(self) -> str:
         return self.source or describe(self.exp)
@@ -238,8 +242,11 @@ class ExpressionResolver:
     def check_argument(self, pending: Pending, arg: Typed, index: int) -> Typed:
         param_type = pending.function_type.params[index]
         if not self.types.fits(arg.type_sig, param_type) and not self.types.widen(param_type, arg.type_sig):
+            shown_type = self.types.show(param_type)
+            if pending.function.passes_effects and isinstance(param_type, TypeSignatureFunction):
+                shown_type = self.types.show(replace(param_type, effects=frozenset()))
             raise TypeCheckException(with_note(
-                f"`{describe(pending.function.exp)}` expects {self.types.show(param_type)} as argument {index + 1}, "
+                f"`{describe(pending.function.exp)}` expects {shown_type} as argument {index + 1}, "
                 f"but `{arg.shown()}` is {self.types.show(arg.type_sig)}", arg),
                 position=(arg.exp.position or pending.position))
         return arg
@@ -294,6 +301,11 @@ class ExpressionResolver:
     def finish(self, pending: Pending) -> None:
         self.effects |= pending.function_type.effects
         args = pending.left + pending.right
+        if pending.function.passes_effects:
+            for arg in args:
+                arg_type = self.types.resolve(arg.type_sig)
+                if isinstance(arg_type, TypeSignatureFunction):
+                    self.effects |= arg_type.effects
         call = Call(pending.function.exp, [arg.exp for arg in args], position=pending.position)
         self.dispatch(Typed(call, pending.function_type.return_type, " ".join(pending.source)), is_result=True)
 
@@ -322,7 +334,7 @@ def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
         if entry is None:
             raise TypeCheckException(f"Unknown name `{atom.name}`.", position=(atom.position))
         return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name, effects=entry.effects,
-                     precedence=entry.precedence)
+                     precedence=entry.precedence, passes_effects=entry.passes_effects)
     if isinstance(atom, Parenthesized):
         inner = resolve_expression(atom.inner, scope, types)
         sig = types.resolve(inner.type_sig)
@@ -407,7 +419,8 @@ def global_scope(definitions: Dict[str, Definition]) -> Scope:
                                  PRECEDENCE.get(name))
     for name, definition in definitions.items():
         sig = definition_type(definition)
-        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition))
+        scope[name] = ScopeEntry(sig, frozenset(type_variables(sig)), definition_effects(definition),
+                                 passes_effects=isinstance(definition, PrimitiveFunction) and definition.passes_effects)
     return scope
 
 

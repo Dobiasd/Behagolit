@@ -3,9 +3,8 @@
 A value of type `actual` fits where `expected` is wanted if
 - both are the same type (type arguments are invariant),
 - `actual` is an option of the union `expected` (e.g., `None` fits `List[Integer]`),
-- `actual` is a union whose options all fit `expected`, or
-- loosely, `actual` is a union and one of its options fits `expected`. That can fail at runtime,
-  but there's no pattern matching yet to narrow a union safely.
+- `actual` is a union whose options all fit `expected`.
+A union does not fit one of its options; `U.match` tells which option a value is.
 Function types are compared with contravariant parameters, and a function without an effect fits where a function
 with that effect is expected (not the other way around).
 """
@@ -13,7 +12,7 @@ with that effect is expected (not the other way around).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .errors import TypeCheckException
 from .expressions import PrimitiveExpression
@@ -26,6 +25,8 @@ class TypeDefinition:
     """A struct or a union (with `options`), maybe with type parameters, e.g., `List[a] := union None | Node[a]`."""
     params: List[str]
     options: Optional[List[TypeSignature]] = None
+    # Only for structs: the names and types of the fields.
+    fields: Optional[List[Tuple[str, TypeSignature]]] = None
 
 
 TypeDefinitions = Dict[str, TypeDefinition]
@@ -122,8 +123,7 @@ class TypeContext:
                 if actual_options is not None:
                     return all(any(self.fits(a, e) for e in expected_options) for a in actual_options)
                 return any(self.fits(actual, e) for e in expected_options)
-            if actual_options is not None:
-                return any(self.fits(a, expected) for a in actual_options)
+            # A union does not fit one of its options. Use `U.match` to find out which option a value is.
             return False
         if isinstance(actual, TypeSignatureFunction) and isinstance(expected, TypeSignatureFunction):
             return len(actual.params) == len(expected.params) and actual.effects <= expected.effects \
@@ -149,7 +149,17 @@ class TypeContext:
 
     def widen(self, var: TypeSignature, actual: TypeSignature) -> bool:
         """If `var` is a flexible variable bound to a type that `actual` does not fit,
-        rebind it to a type that holds both, e.g., for the two branches of `ifElse`."""
+        rebind it to a type that holds both, e.g., for the two branches of `ifElse`.
+        In a function type, it widens the return type, e.g., for the branches of `U.match`."""
+        if isinstance(var, TypeSignatureFunction):
+            actual = self.resolve(actual)
+            if not isinstance(actual, TypeSignatureFunction) or len(actual.params) != len(var.params):
+                return False
+            snapshot = dict(self.bindings)
+            if self.widen(var.return_type, actual.return_type) and self.fits(actual, var):
+                return True
+            self.bindings = snapshot
+            return False
         if not (isinstance(var, TypeVariable) and var.flexible):
             return False
         while True:

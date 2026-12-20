@@ -28,7 +28,7 @@ def load(source: str) -> Tuple[Dict[str, Definition], Dict[str, Definition], Typ
     """Parses and type checks a program. Returns its resolved definitions,
     the prelude definitions it can use, and all type definitions."""
     prelude_definitions, prelude_types = prelude()
-    user_definitions, user_types = parse(lex(source))
+    user_definitions, user_types = parse(lex(source), prelude_types)
     for name in user_types.keys() & prelude_types.keys():
         raise BehagolitError(f"The type `{name}` is already defined in the prelude.")
     types = prelude_types | user_types

@@ -37,6 +37,9 @@ class PrimitiveFunction(Definition):
     parameters: List[str]
     impl: Callable[..., Any]
     lazy: bool = field(default=False, kw_only=True)
+    # Its parameters that are functions accept every effect, and a call has the effects of those arguments.
+    # (Only for `U.match`, see parsing.union_match.)
+    passes_effects: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)

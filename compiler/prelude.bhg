@@ -4,6 +4,9 @@
 Node[a] := struct head:a tail:List[a]
 List[a] := union None | Node[a]
 
+# `xs List.match ifEmpty onNode` is `ifEmpty` for an empty list, or `onNode` called with the head and the tail.
+# (Every union gets such a `.match`.)
+
 # `1 upTo 4` is the list 1, 2, 3, 4.
 upTo:List[Integer] from:Integer _ to:Integer = ifElse (from > to) none (Node from ((from + 1) upTo to))
 
@@ -12,14 +15,16 @@ prepend:List[a] x:a _ xs:List[a] = Node x xs
 
 isEmpty:Boolean xs:List[a] _ = xs == none
 
-map:List[b] xs:List[a] _ f:(a -> b) = ifElse (xs isEmpty) none (Node (f (Node.head xs)) ((Node.tail xs) map f))
+map:List[b] xs:List[a] _ f:(a -> b) = xs List.match none mapNode
+    mapNode:List[b] x:a rest:List[a] = Node (f x) (rest map f)
 
-filter:List[a] xs:List[a] _ keep:(a -> Boolean) = ifElse (xs isEmpty) none (ifElse (keep x) (Node x rest) rest)
-    x:a = Node.head xs
-    rest:List[a] = (Node.tail xs) filter keep
+filter:List[a] xs:List[a] _ keep:(a -> Boolean) = xs List.match none filterNode
+    filterNode:List[a] x:a rest:List[a] = ifElse (keep x) (Node x kept) kept
+        kept:List[a] = rest filter keep
 
 # `xs fold + 0` combines the elements from left to right: ((0 + x1) + x2) + ...
-fold:b xs:List[a] _ f:(b _ a -> b) start:b = ifElse (xs isEmpty) start ((Node.tail xs) fold f (start f (Node.head xs)))
+fold:b xs:List[a] _ f:(b _ a -> b) start:b = xs List.match start foldNode
+    foldNode:b x:a rest:List[a] = rest fold f (start f x)
 
 sum:Integer xs:List[Integer] _ = xs fold + 0
 
@@ -27,19 +32,24 @@ length:Integer xs:List[a] _ = xs map (const 1) sum
 
 const:a x:a ignored:b = x
 
-take:List[a] xs:List[a] _ n:Integer = ifElse (n < 1 or (xs isEmpty)) none (Node (Node.head xs) ((Node.tail xs) take (n - 1)))
+take:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) none (xs List.match none takeNode)
+    takeNode:List[a] x:a rest:List[a] = Node x (rest take (n - 1))
 
-drop:List[a] xs:List[a] _ n:Integer = ifElse (n < 1 or (xs isEmpty)) xs ((Node.tail xs) drop (n - 1))
+drop:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) xs (xs List.match none dropNode)
+    dropNode:List[a] x:a rest:List[a] = rest drop (n - 1)
 
-append:List[a] xs:List[a] _ ys:List[a] = ifElse (xs isEmpty) ys (Node (Node.head xs) ((Node.tail xs) append ys))
+append:List[a] xs:List[a] _ ys:List[a] = xs List.match ys appendNode
+    appendNode:List[a] x:a rest:List[a] = Node x (rest append ys)
 
 reverse:List[a] xs:List[a] _ = xs fold (flip prepend) none
 
 flip:(b _ a -> c) f:(a, b -> c) = flipped
     flipped:c y:b _ x:a = f x y
 
-joinedWith:String xs:List[String] _ separator:String = ifElse (xs isEmpty) "" (xs drop 1 fold appendWithSeparator (Node.head xs))
+joinedWith:String xs:List[String] _ separator:String = xs List.match "" joinNode
+    joinNode:String x:String rest:List[String] = rest fold appendWithSeparator x
     appendWithSeparator:String acc:String _ x:String = concat (concat acc separator) x
 
 # `xs forEach printLine` calls `printLine` for each element, in order.
-forEach:None ! Output xs:List[a] _ f:(a -> None ! Output) = ifElse (xs isEmpty) none (f (Node.head xs) then ((Node.tail xs) forEach f))
+forEach:None ! Output xs:List[a] _ f:(a -> None ! Output) = xs List.match none forEachNode
+    forEachNode:None ! Output x:a rest:List[a] = f x then (rest forEach f)

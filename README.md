@@ -36,14 +36,29 @@ square:Integer x:Integer = x * x
 Node[a] := struct head:a tail:List[a]
 List[a] := union None | Node[a]
 
-map:List[b] xs:List[a] _ f:(a -> b) = ifElse (xs isEmpty) none (Node (f (Node.head xs)) ((Node.tail xs) map f))
+map:List[b] xs:List[a] _ f:(a -> b) = xs List.match none mapNode
+    mapNode:List[b] x:a rest:List[a] = Node (f x) (rest map f)
+
 sum:Integer xs:List[Integer] _ = xs fold + 0
 ```
 
 The `_` marks where the function name stands among its parameters, so `map` is used infix (`xs map f`) and `sum`
-postfix (`xs sum`). `|>` passes a value to a prefix function. See [Ubiquefix notation](Ubiquefix.md) for the rules.
+postfix (`xs sum`). `|>` passes a value to a prefix function. The built-in operators bind like in math
+(`1 + 2 * 3` is `7`), and named functions bind tighter than operators. See [Ubiquefix notation](Ubiquefix.md) for
+the rules.
 
 Types start with an uppercase letter, type variables (generics) with a lowercase letter.
+
+## Unions
+
+A value of a union type can't be used where only one of its options is allowed: `Node.head` needs a `Node`, not a
+`List`, which might be `none`. Every union `U` comes with `U.match`, which takes one branch per option, in the order
+of the declaration. A branch is a function that gets the option's content (a struct's fields, or the value itself
+for other types), or just a value for options without content, like `None`. Only the matching branch is evaluated.
+So `xs List.match none mapNode` above is `none` for an empty list, and `mapNode` called with the head and the tail
+otherwise.
+
+`U.match` has the effects of its branches.
 
 ## Effects
 
