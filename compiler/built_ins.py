@@ -5,14 +5,13 @@ from typing import Callable, Dict, List
 from .errors import BehagolitError
 from .expressions import PrimitiveFunction, Definition
 from .interpreting import Value, Thunk, StructValue, equal
-from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, BuiltInPrimitiveType, TypeSignature, \
-    TypeSignatureAny
+from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, TypeVariable
 
-INTEGER = TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)
-STRING = TypeSignaturePrimitive(BuiltInPrimitiveType.STRING)
-BOOLEAN = TypeSignaturePrimitive(BuiltInPrimitiveType.BOOLEAN)
-NONE = TypeSignaturePrimitive(BuiltInPrimitiveType.NONE)
-ANY = TypeSignatureAny()
+INTEGER = TypeSignaturePrimitive("Integer")
+STRING = TypeSignaturePrimitive("String")
+BOOLEAN = TypeSignaturePrimitive("Boolean")
+NONE = TypeSignaturePrimitive("None")
+A = TypeVariable("a")
 
 
 def as_int(value: Value) -> int:
@@ -80,12 +79,12 @@ def default_environment() -> Dict[str, Definition]:
         "concat": PrimitiveFunction({}, fn([STRING, STRING], STRING), ["a", "b"],
                                     lambda a, b: as_str(a) + as_str(b)),
         "intToStr": PrimitiveFunction({}, fn([INTEGER], STRING), ["number"], lambda n: str(as_int(n))),
-        "equal": PrimitiveFunction({}, fn([ANY, ANY], BOOLEAN), ["a", "b"], equal),
-        "==": PrimitiveFunction({}, fn([ANY, ANY], BOOLEAN, 1), ["a", "b"], equal),
+        "equal": PrimitiveFunction({}, fn([A, A], BOOLEAN), ["a", "b"], equal),
+        "==": PrimitiveFunction({}, fn([A, A], BOOLEAN, 1), ["a", "b"], equal),
         "not": PrimitiveFunction({}, fn([BOOLEAN], BOOLEAN), ["a"], lambda a: not as_bool(a)),
         "and": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_and, lazy=True),
         "or": PrimitiveFunction({}, fn([BOOLEAN, BOOLEAN], BOOLEAN, 1), ["a", "b"], logical_or, lazy=True),
-        "ifElse": PrimitiveFunction({}, fn([BOOLEAN, ANY, ANY], ANY), ["condition", "then", "else"], if_else,
+        "ifElse": PrimitiveFunction({}, fn([BOOLEAN, A, A], A), ["condition", "then", "else"], if_else,
                                     lazy=True),
     }
     for name, op in int_ops.items():

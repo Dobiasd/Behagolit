@@ -56,6 +56,16 @@ class RightParenthesis(Token):
 
 
 @dataclass(frozen=True)
+class LeftBracket(Token):
+    pass
+
+
+@dataclass(frozen=True)
+class RightBracket(Token):
+    pass
+
+
+@dataclass(frozen=True)
 class Comma(Token):
     pass
 
@@ -111,11 +121,12 @@ TOKEN_PATTERN = re.compile(r"""
   | (?P<string>"(?:[^"\\]|\\.)*")
   | (?P<integer>\d+)
   | (?P<word>[A-Za-z_][A-Za-z0-9_.]*)
-  | (?P<symbol>\|>|->|:=|==|[-+*/%<>(),:=|])
+  | (?P<symbol>\|>|->|:=|==|[-+*/%<>()\[\],:=|])
 """, re.VERBOSE)
 
 SYMBOLS: Dict[str, Callable[..., Token]] = {
-    "(": LeftParenthesis, ")": RightParenthesis, ",": Comma, ":": Colon, "=": Assignment, ":=": ColonEqual,
+    "(": LeftParenthesis, ")": RightParenthesis, "[": LeftBracket, "]": RightBracket,
+    ",": Comma, ":": Colon, "=": Assignment, ":=": ColonEqual,
     "->": Arrow, "|": VerticalBar,
 }
 

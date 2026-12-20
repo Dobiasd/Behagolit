@@ -1,6 +1,6 @@
 # todo
 
-- generics (type variables), and decide how ubiquefix resolution treats a result typed with an unresolved type variable
+- type inference for definitions without annotations
 - check side effects in types (e.g., `main:None [IO]`)
 - unions: sound narrowing (pattern matching) instead of the current loose check (a union can be passed where an option is expected)
 - type errors with column numbers (currently: line of the definition, plus the source of the expression)

@@ -1,0 +1,42 @@
+# The standard library. It is available in every program.
+# A program can define names that are also defined here; its own definition is used then.
+
+Node[a] := struct head:a tail:List[a]
+List[a] := union None | Node[a]
+
+# `1 upTo 4` is the list 1, 2, 3, 4.
+upTo:List[Integer] from:Integer _ to:Integer = ifElse (from > to) none (Node from ((from + 1) upTo to))
+
+# `x prepend xs` puts `x` in front of `xs`.
+prepend:List[a] x:a _ xs:List[a] = Node x xs
+
+isEmpty:Boolean xs:List[a] _ = xs == none
+
+map:List[b] xs:List[a] _ f:(a -> b) = ifElse (xs isEmpty) none (Node (f (Node.head xs)) ((Node.tail xs) map f))
+
+filter:List[a] xs:List[a] _ keep:(a -> Boolean) = ifElse (xs isEmpty) none (ifElse (keep x) (Node x rest) rest)
+    x:a = Node.head xs
+    rest:List[a] = (Node.tail xs) filter keep
+
+# `xs fold + 0` combines the elements from left to right: ((0 + x1) + x2) + ...
+fold:b xs:List[a] _ f:(b _ a -> b) start:b = ifElse (xs isEmpty) start ((Node.tail xs) fold f (start f (Node.head xs)))
+
+sum:Integer xs:List[Integer] _ = xs fold + 0
+
+length:Integer xs:List[a] _ = xs map (const 1) sum
+
+const:a x:a ignored:b = x
+
+take:List[a] xs:List[a] _ n:Integer = ifElse (n < 1 or (xs isEmpty)) none (Node (Node.head xs) ((Node.tail xs) take (n - 1)))
+
+drop:List[a] xs:List[a] _ n:Integer = ifElse (n < 1 or (xs isEmpty)) xs ((Node.tail xs) drop (n - 1))
+
+append:List[a] xs:List[a] _ ys:List[a] = ifElse (xs isEmpty) ys (Node (Node.head xs) ((Node.tail xs) append ys))
+
+reverse:List[a] xs:List[a] _ = xs fold (flip prepend) none
+
+flip:(b _ a -> c) f:(a, b -> c) = flipped
+    flipped:c y:b _ x:a = f x y
+
+joinedWith:String xs:List[String] _ separator:String = ifElse (xs isEmpty) "" (xs drop 1 fold appendWithSeparator (Node.head xs))
+    appendWithSeparator:String acc:String _ x:String = concat (concat acc separator) x

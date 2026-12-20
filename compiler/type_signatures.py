@@ -1,9 +1,11 @@
+"""Types. Names starting with an uppercase letter are types (`Integer`, `List[a]`),
+names starting with a lowercase letter are type variables (`a`)."""
+
 from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
-from enum import auto, StrEnum
-from typing import List, Union
+from typing import Dict, List, Set, Tuple
 
 
 @dataclass(frozen=True)
@@ -11,21 +13,19 @@ class TypeSignature(ABC):
     pass
 
 
-class BuiltInPrimitiveType(StrEnum):
-    STRING = auto()
-    INTEGER = auto()
-    BOOLEAN = auto()
-    NONE = auto()
-
-
-@dataclass(frozen=True)
-class CustomPrimitiveType(TypeSignature):
-    name: str
-
-
 @dataclass(frozen=True)
 class TypeSignaturePrimitive(TypeSignature):
-    name: Union[BuiltInPrimitiveType, CustomPrimitiveType]
+    """A named type, possibly with type arguments, e.g., `Integer` or `List[Integer]`."""
+    name: str
+    args: Tuple[TypeSignature, ...] = ()
+
+
+@dataclass(frozen=True)
+class TypeVariable(TypeSignature):
+    """`a` in a declaration is rigid: inside its definition, it stands for any type.
+    Each use of a generic definition gets fresh flexible variables, which the type checker binds."""
+    name: str
+    flexible: bool = False
 
 
 @dataclass(frozen=True)
@@ -38,22 +38,49 @@ class TypeSignatureFunction(TypeSignature):
     left_arity: int = field(default=0, compare=False)
 
 
-@dataclass(frozen=True)
-class TypeSignatureAny(TypeSignature):
-    """Only used for the special built-ins ifElse and equal (there are no generics yet)."""
-    pass
+BUILT_IN_TYPES = ["Integer", "String", "Boolean", "None"]
 
 
 def type_to_str(sig: TypeSignature) -> str:
     if isinstance(sig, TypeSignaturePrimitive):
-        if isinstance(sig.name, CustomPrimitiveType):
-            return sig.name.name
-        return sig.name.value.capitalize()
+        return f"{sig.name}[{', '.join(map(type_to_str, sig.args))}]" if sig.args else sig.name
+    if isinstance(sig, TypeVariable):
+        return "?" if sig.flexible else sig.name
     if isinstance(sig, TypeSignatureFunction):
         params = [type_to_str(p) for p in sig.params]
-        if sig.left_arity > 0:
-            params.insert(sig.left_arity, "_")
-        return f"({' '.join(params)} -> {type_to_str(sig.return_type)})"
-    if isinstance(sig, TypeSignatureAny):
-        return "Any"
+        left, right = ", ".join(params[:sig.left_arity]), ", ".join(params[sig.left_arity:])
+        shown = f"{left} _ {right}".strip() if sig.left_arity > 0 else right
+        return f"({shown} -> {type_to_str(sig.return_type)})"
     return str(sig)
+
+
+def type_variables(sig: TypeSignature) -> Set[str]:
+    """The names of the rigid type variables in a type."""
+    if isinstance(sig, TypeVariable):
+        return set() if sig.flexible else {sig.name}
+    if isinstance(sig, TypeSignaturePrimitive):
+        return set().union(*map(type_variables, sig.args))
+    if isinstance(sig, TypeSignatureFunction):
+        return set().union(type_variables(sig.return_type), *map(type_variables, sig.params))
+    return set()
+
+
+def substitute(sig: TypeSignature, mapping: Dict[str, TypeSignature]) -> TypeSignature:
+    """Replaces rigid type variables."""
+    if isinstance(sig, TypeVariable):
+        return sig if sig.flexible else mapping.get(sig.name, sig)
+    if isinstance(sig, TypeSignaturePrimitive):
+        return TypeSignaturePrimitive(sig.name, tuple(substitute(a, mapping) for a in sig.args))
+    if isinstance(sig, TypeSignatureFunction):
+        return TypeSignatureFunction([substitute(p, mapping) for p in sig.params],
+                                     substitute(sig.return_type, mapping), sig.left_arity)
+    return sig
+
+
+def primitive_names(sig: TypeSignature) -> List[TypeSignaturePrimitive]:
+    """All named types used in a type, e.g., to check that they exist."""
+    if isinstance(sig, TypeSignaturePrimitive):
+        return [sig] + [p for a in sig.args for p in primitive_names(a)]
+    if isinstance(sig, TypeSignatureFunction):
+        return [p for t in [*sig.params, sig.return_type] for p in primitive_names(t)]
+    return []

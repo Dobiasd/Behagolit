@@ -7,12 +7,12 @@ from typing import Any
 from .expressions import PrimitiveExpression, Variable, Constant, Juxtaposition, Parenthesized, Call, PartialCall
 from .lexing import Name, Colon, Assignment, Semicolon, lex, Hole, ScopeOpen, ScopeClose
 from .parsing import parse_type, parse_expression, parse
-from .running import run_source
+from .running import run_source, load
 from .errors import BehagolitError, TypeCheckException, UbiquefixException
-from .type_signatures import TypeSignaturePrimitive, TypeSignatureFunction, BuiltInPrimitiveType
+from .type_signatures import TypeSignaturePrimitive, TypeSignatureFunction
 from .ubiquefix import check_types, check_expression
 
-INTEGER = TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)
+INTEGER = TypeSignaturePrimitive("Integer")
 
 INT_LIST = """
 IntListElem := struct head:Integer tail:IntList
@@ -37,9 +37,9 @@ def lit(x: Any) -> PrimitiveExpression:
 def resolved(source: str, expression: str) -> str:
     """Shows how an expression is resolved, e.g. `[plus 1 2]` for a call."""
     from .ubiquefix import describe
-    user_definitions, type_aliases = parse(lex(source)) if source else ({}, {})
+    resolved_definitions, prelude_definitions, types = load(source)
     exp = parse_expression(lex(expression))
-    return describe(check_expression(exp, user_definitions, type_aliases).exp)
+    return describe(check_expression(exp, resolved_definitions, types, prelude_definitions).exp)
 
 
 class TestBehagolit(unittest.TestCase):
@@ -60,22 +60,21 @@ class TestBehagolit(unittest.TestCase):
         self.assertEqual([Name("a"), Hole(), Name("_b"), Semicolon()], lex("a _ _b"))
 
     def test_parse_plain_type(self) -> None:
-        self.assertEqual((TypeSignaturePrimitive(BuiltInPrimitiveType.NONE), 1), parse_type(lex("None")))
+        self.assertEqual((TypeSignaturePrimitive("None"), 1), parse_type(lex("None")))
 
     def test_parse_function_type(self) -> None:
-        self.assertEqual((TypeSignatureFunction(params=[TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER),
-                                                        TypeSignaturePrimitive(BuiltInPrimitiveType.BOOLEAN)],
-                                                return_type=TypeSignaturePrimitive(BuiltInPrimitiveType.STRING)), 7),
+        self.assertEqual((TypeSignatureFunction(params=[TypeSignaturePrimitive("Integer"),
+                                                        TypeSignaturePrimitive("Boolean")],
+                                                return_type=TypeSignaturePrimitive("String")), 7),
                          parse_type(lex("(Integer, Boolean -> String)")))
 
     def test_parse_higher_order_function_type(self) -> None:
-        self.assertEqual((TypeSignatureFunction(params=[TypeSignaturePrimitive(BuiltInPrimitiveType.STRING),
+        self.assertEqual((TypeSignatureFunction(params=[TypeSignaturePrimitive("String"),
                                                         TypeSignatureFunction(
                                                             params=[
-                                                                TypeSignaturePrimitive(BuiltInPrimitiveType.STRING)],
-                                                            return_type=TypeSignaturePrimitive(
-                                                                BuiltInPrimitiveType.BOOLEAN))],
-                                                return_type=TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)), 11),
+                                                                TypeSignaturePrimitive("String")],
+                                                            return_type=TypeSignaturePrimitive("Boolean"))],
+                                                return_type=TypeSignaturePrimitive("Integer")), 11),
                          parse_type(lex("(String, (String -> Boolean) -> Integer)")))
 
     def test_parse_directional_function_type(self) -> None:
@@ -103,7 +102,7 @@ class TestBehagolit(unittest.TestCase):
     def test_parse_definition(self) -> None:
         definitions, _ = parse(lex("a:Integer = 1"))
         self.assertEqual({'a': Constant(expression=PrimitiveExpression(value=1),
-                                        type_sig=TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER),
+                                        type_sig=TypeSignaturePrimitive("Integer"),
                                         sub_definitions={})}, definitions)
 
     def test_parse_infix_definition(self) -> None:
@@ -464,6 +463,74 @@ take:IntList n:Integer xs:IntList = ifElse (n == 0) none (IntListElem (IntListEl
         with self.assertRaises(BehagolitError) as context:
             run_source(INT_LIST, "IntListElem.head (IntListElem.tail oneTwoThree |> IntListElem.tail |> IntListElem.tail)")
         self.assertEqual("`IntListElem.head` expects IntListElem, but got none.", str(context.exception))
+
+    def test_prelude(self) -> None:
+        self.assertEqual(value(55), run_source("square:Integer x:Integer = x * x", "1 upTo 5 map square sum"))
+        self.assertEqual(value("1, 2, 3"), run_source("", "1 upTo 3 map intToStr joinedWith \", \""))
+        self.assertEqual(value(5), run_source("", "1 upTo 10 filter (% 2 == 0) length"))
+        self.assertEqual(value(24), run_source("", "1 upTo 4 fold * 1"))
+        self.assertEqual(value(4), run_source("", "1 upTo 4 reverse |> Node.head"))
+        self.assertEqual(value(6), run_source("", "1 upTo 5 take 2 append (1 upTo 2) sum"))
+
+    def test_generic_functions(self) -> None:
+        source = """
+id:a x:a = x
+pair:List[a] x:a y:a = Node x (Node y none)
+square:Integer x:Integer = x * x
+"""
+        self.assertEqual(value(5), run_source(source, "id 5"))
+        # `id square` returns `square`, which then takes `3` (currying works with generic results, too).
+        self.assertEqual(value(9), run_source(source, "id square 3"))
+        # `(+ 1)` is postfix, so `id` returns a postfix function. It finds nothing on its left, so it's a value.
+        self.assertRaises(UbiquefixException, run_source, source, "id (+ 1) 8")
+        self.assertEqual(value(9), run_source(source, "8 (id (+ 1))"))
+        self.assertEqual(value(3), run_source(source, "pair 1 2 sum"))
+        self.assertRaises(TypeCheckException, run_source, source, "pair 1 \"x\"")
+        self.assertRaises(TypeCheckException, run_source, source, "1 upTo 3 map intToStr sum")
+
+    def test_generics_never_choose_the_parse(self) -> None:
+        # The counterexample of the first attempt: with a generic `id`, both readings would type check.
+        # The shapes decide: `map` is infix, so `id` is its argument.
+        source = "id:a x:a = x"
+        self.assertEqual("[map [upTo 1 3] id]", resolved(source, "1 upTo 3 map id"))
+        self.assertEqual(value(6), run_source(source, "1 upTo 3 map id sum"))
+
+    def test_type_variables_are_rigid_inside_their_definition(self) -> None:
+        self.assertRaises(TypeCheckException, run_source, "bad:a x:Integer = x", "bad 1")
+        self.assertRaises(TypeCheckException, run_source, "bad:a x:a = x + 1", "bad 1")
+        # A sub-definition can use the type variables of its enclosing definition.
+        source = """
+twice:List[a] x:a = Node x rest
+    rest:List[a] = Node x none
+"""
+        self.assertEqual(value(2), run_source(source, "twice true length"))
+
+    def test_generic_types(self) -> None:
+        source = """
+Pair[a, b] := struct first:a second:b
+swap:Pair[b, a] p:Pair[a, b] = Pair (Pair.second p) (Pair.first p)
+"""
+        self.assertEqual(value({"first": "x", "second": 1}), run_source(source, "swap (Pair 1 \"x\")"))
+        self.assertRaises(TypeCheckException, run_source, source + "bad:Pair[Integer] = 1", "1")
+        self.assertRaises(TypeCheckException, run_source, "bad:Lisst[Integer] = none", "1")
+        self.assertRaises(BehagolitError, run_source, "List[a] := union None | Integer", "1")
+
+    def test_programs_can_shadow_the_prelude(self) -> None:
+        # The program's `map` is used by the program; the prelude keeps using its own.
+        source = "map:Integer xs:List[Integer] _ f:(Integer -> Integer) = 42"
+        self.assertEqual(value(42), run_source(source, "1 upTo 3 map (+ 1)"))
+        self.assertEqual(value(3), run_source(source, "1 upTo 3 length"))
+
+    def test_returned_operator_takes_left_arguments_only_if_there(self) -> None:
+        source = """
+flipIt:(Integer _ Integer -> Integer) f:(Integer, Integer -> Integer) = g
+    g:Integer y:Integer _ x:Integer = f x y
+subtracting:(Integer _ -> Integer) n:Integer = - n
+"""
+        # `flipIt (-)` returns an infix function. With nothing on its left, it is a value (no section).
+        self.assertEqual(value(7), run_source(source, "3 (flipIt (-)) 10"))
+        # `subtracting 3` returns a postfix function, which takes the `5` on its left.
+        self.assertEqual(value(2), run_source(source, "5 subtracting 3"))
 
     def test_division_by_zero(self) -> None:
         self.assertRaises(BehagolitError, run_source, "", "1 / 0")

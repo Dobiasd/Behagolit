@@ -25,22 +25,25 @@ Everything here is experimental, intended for my learning and entertainment, and
 ## Example
 
 ```
-main:None = result |> intToStr |> printLine
-    result:Integer = numbers map square sum
-        numbers:IntList = IntListElem 1 (IntListElem 2 (IntListElem 3 (IntListElem 4 none)))
-
-IntListElem := struct head:Integer tail:IntList
-IntList := union None | IntListElem
+main:None = 1 upTo 4 map square sum |> intToStr |> printLine
 
 square:Integer x:Integer = x * x
+```
 
-map:IntList xs:IntList _ f:(Integer -> Integer) = ifElse (xs == none) none (IntListElem (f (IntListElem.head xs)) ((IntListElem.tail xs) map f))
+`upTo`, `map` and `sum` come from the [prelude](compiler/prelude.bhg), where they are defined like this:
 
-sum:Integer xs:IntList _ = ifElse (xs == none) 0 ((IntListElem.head xs) + ((IntListElem.tail xs) sum))
+```
+Node[a] := struct head:a tail:List[a]
+List[a] := union None | Node[a]
+
+map:List[b] xs:List[a] _ f:(a -> b) = ifElse (xs isEmpty) none (Node (f (Node.head xs)) ((Node.tail xs) map f))
+sum:Integer xs:List[Integer] _ = xs fold + 0
 ```
 
 The `_` marks where the function name stands among its parameters, so `map` is used infix (`xs map f`) and `sum`
 postfix (`xs sum`). `|>` passes a value to a prefix function. See [Ubiquefix notation](Ubiquefix.md) for the rules.
+
+Types start with an uppercase letter, type variables (generics) with a lowercase letter.
 
 ## Usage
 

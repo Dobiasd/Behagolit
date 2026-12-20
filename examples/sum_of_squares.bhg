@@ -1,17 +1,6 @@
 # Sum of squares of a list, written as a left-to-right pipeline.
+# `upTo`, `map` and `sum` come from the prelude (compiler/prelude.bhg).
 
-main:None = result |> intToStr |> printLine
-    result:Integer = numbers map square sum
-        numbers:IntList = IntListElem 1 (IntListElem 2 (IntListElem 3 (IntListElem 4 none)))
+main:None = 1 upTo 4 map square sum |> intToStr |> printLine
 
-IntListElem := struct head:Integer tail:IntList
-IntList := union None | IntListElem
-
-# prefix: one parameter on the right
 square:Integer x:Integer = x * x
-
-# infix: the `_` marks where the name stands, so `xs map f`
-map:IntList xs:IntList _ f:(Integer -> Integer) = ifElse (xs == none) none (IntListElem (f (IntListElem.head xs)) ((IntListElem.tail xs) map f))
-
-# postfix: `xs sum`
-sum:Integer xs:IntList _ = ifElse (xs == none) 0 ((IntListElem.head xs) + ((IntListElem.tail xs) sum))

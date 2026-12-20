@@ -1,63 +1,178 @@
-from typing import Dict, Set, Optional
+"""Type compatibility with generics: unification of type variables, plus unions.
+
+A value of type `actual` fits where `expected` is wanted if
+- both are the same type (type arguments are invariant),
+- `actual` is an option of the union `expected` (e.g., `None` fits `List[Integer]`),
+- `actual` is a union whose options all fit `expected`, or
+- loosely, `actual` is a union and one of its options fits `expected`. That can fail at runtime,
+  but there's no pattern matching yet to narrow a union safely.
+Function types are compared with contravariant parameters.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 
 from .errors import TypeCheckException
 from .expressions import PrimitiveExpression
-from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, BuiltInPrimitiveType, \
-    TypeSignatureAny
-
-# Maps each union type to the set of its options.
-TypeAliases = Dict[TypeSignaturePrimitive, Set[TypeSignaturePrimitive]]
+from .type_signatures import TypeSignatureFunction, TypeSignaturePrimitive, TypeSignature, TypeVariable, \
+    type_to_str, substitute, BUILT_IN_TYPES, primitive_names
 
 
-def options_of(type_aliases: TypeAliases, sig: TypeSignaturePrimitive) -> Set[TypeSignaturePrimitive]:
-    return type_aliases.get(sig, {sig})
+@dataclass(frozen=True)
+class TypeDefinition:
+    """A struct or a union (with `options`), maybe with type parameters, e.g., `List[a] := union None | Node[a]`."""
+    params: List[str]
+    options: Optional[List[TypeSignature]] = None
 
 
-def is_compatible(type_aliases: TypeAliases, actual: TypeSignature, expected: TypeSignature) -> bool:
-    """Checks if a value of type `actual` may be used where `expected` is wanted.
-    - An option of a union can be used where the union is wanted.
-    - A union can be used where a union with (at least) the same options is wanted.
-    - Loosely (as before), a union can be used where one of its options is wanted, which can fail at runtime.
-      (There's no pattern matching yet to narrow a union safely.)"""
-    if isinstance(actual, TypeSignatureAny) or isinstance(expected, TypeSignatureAny):
+TypeDefinitions = Dict[str, TypeDefinition]
+
+
+class TypeContext:
+    def __init__(self, type_definitions: TypeDefinitions) -> None:
+        self.type_definitions = {name: TypeDefinition([]) for name in BUILT_IN_TYPES} | type_definitions
+        self.bindings: Dict[str, TypeSignature] = {}
+        self.counter = 0
+
+    def fresh(self) -> TypeVariable:
+        self.counter += 1
+        return TypeVariable(f"?{self.counter}", flexible=True)
+
+    def instantiate(self, sig: TypeSignature, generic: frozenset[str]) -> TypeSignature:
+        """Replaces the given type variables with fresh flexible ones."""
+        return substitute(sig, {name: self.fresh() for name in generic}) if generic else sig
+
+    def resolve(self, sig: TypeSignature) -> TypeSignature:
+        """Follows the bindings of a flexible variable (only at the top level)."""
+        while isinstance(sig, TypeVariable) and sig.flexible and sig.name in self.bindings:
+            sig = self.bindings[sig.name]
+        return sig
+
+    def zonk(self, sig: TypeSignature) -> TypeSignature:
+        """Applies all bindings, also nested ones."""
+        sig = self.resolve(sig)
+        if isinstance(sig, TypeSignaturePrimitive):
+            return TypeSignaturePrimitive(sig.name, tuple(map(self.zonk, sig.args)))
+        if isinstance(sig, TypeSignatureFunction):
+            return TypeSignatureFunction(list(map(self.zonk, sig.params)), self.zonk(sig.return_type),
+                                         sig.left_arity)
+        return sig
+
+    def show(self, sig: TypeSignature) -> str:
+        return type_to_str(self.zonk(sig))
+
+    def check_exists(self, sig: TypeSignature) -> None:
+        for named in primitive_names(sig):
+            definition = self.type_definitions.get(named.name)
+            if definition is None:
+                raise TypeCheckException(f"Unknown type `{named.name}`.")
+            if len(definition.params) != len(named.args):
+                raise TypeCheckException(
+                    f"`{named.name}` needs {len(definition.params)} type arguments, but got {len(named.args)}.")
+
+    def options(self, sig: TypeSignaturePrimitive) -> Optional[List[TypeSignature]]:
+        """The options of a union type, with its type arguments filled in. None if it's not a union."""
+        definition = self.type_definitions.get(sig.name)
+        if definition is None or definition.options is None:
+            return None
+        mapping = dict(zip(definition.params, sig.args))
+        return [substitute(option, mapping) for option in definition.options]
+
+    def fits(self, actual: TypeSignature, expected: TypeSignature) -> bool:
+        """Checks (and binds flexible variables), undoing the bindings if it does not fit."""
+        snapshot = dict(self.bindings)
+        if self._fits(actual, expected):
+            return True
+        self.bindings = snapshot
+        return False
+
+    def occurs(self, var: TypeVariable, sig: TypeSignature) -> bool:
+        sig = self.resolve(sig)
+        if sig == var:
+            return True
+        if isinstance(sig, TypeSignaturePrimitive):
+            return any(self.occurs(var, a) for a in sig.args)
+        if isinstance(sig, TypeSignatureFunction):
+            return any(self.occurs(var, t) for t in [*sig.params, sig.return_type])
+        return False
+
+    def bind(self, var: TypeVariable, sig: TypeSignature) -> bool:
+        if self.occurs(var, sig):
+            return False
+        self.bindings[var.name] = sig
         return True
-    if isinstance(actual, TypeSignaturePrimitive) and isinstance(expected, TypeSignaturePrimitive):
+
+    def _fits(self, actual: TypeSignature, expected: TypeSignature) -> bool:
+        actual, expected = self.resolve(actual), self.resolve(expected)
         if actual == expected:
             return True
-        actual_options = options_of(type_aliases, actual)
-        expected_options = options_of(type_aliases, expected)
-        if len(actual_options) > 1 and len(expected_options) > 1:
-            return actual_options <= expected_options
-        return len(actual_options & expected_options) > 0
-    if isinstance(actual, TypeSignatureFunction) and isinstance(expected, TypeSignatureFunction):
-        return len(actual.params) == len(expected.params) \
-            and all(is_compatible(type_aliases, e, a) for a, e in zip(actual.params, expected.params)) \
-            and is_compatible(type_aliases, actual.return_type, expected.return_type)
-    return False
+        if isinstance(expected, TypeVariable) and expected.flexible:
+            return self.bind(expected, actual)
+        if isinstance(actual, TypeVariable) and actual.flexible:
+            return self.bind(actual, expected)
+        if isinstance(actual, TypeSignaturePrimitive) and isinstance(expected, TypeSignaturePrimitive):
+            if actual.name == expected.name and len(actual.args) == len(expected.args):
+                return all(self._fits(a, e) and self._fits(e, a) for a, e in zip(actual.args, expected.args))
+            expected_options = self.options(expected)
+            actual_options = self.options(actual)
+            if expected_options is not None:
+                if actual_options is not None:
+                    return all(any(self.fits(a, e) for e in expected_options) for a in actual_options)
+                return any(self.fits(actual, e) for e in expected_options)
+            if actual_options is not None:
+                return any(self.fits(a, expected) for a in actual_options)
+            return False
+        if isinstance(actual, TypeSignatureFunction) and isinstance(expected, TypeSignatureFunction):
+            return len(actual.params) == len(expected.params) \
+                and all(self._fits(e, a) for a, e in zip(actual.params, expected.params)) \
+                and self._fits(actual.return_type, expected.return_type)
+        return False
 
-
-def join_types(type_aliases: TypeAliases, a: TypeSignature, b: TypeSignature) -> Optional[TypeSignature]:
-    """The type that can hold values of both a and b (e.g., for the two branches of ifElse)."""
-    if isinstance(a, TypeSignatureAny):
-        return b
-    if isinstance(b, TypeSignatureAny) or a == b:
-        return a
-    if isinstance(a, TypeSignaturePrimitive) and isinstance(b, TypeSignaturePrimitive):
-        a_options = options_of(type_aliases, a)
-        b_options = options_of(type_aliases, b)
-        for union, options in type_aliases.items():
-            if a_options <= options and b_options <= options:
+    def join(self, a: TypeSignature, b: TypeSignature) -> Optional[TypeSignature]:
+        """A type that can hold values of both a and b, e.g., `List[Integer]` for `None` and `Node[Integer]`."""
+        if self.fits(a, b):
+            return b
+        if self.fits(b, a):
+            return a
+        for name, definition in self.type_definitions.items():
+            if definition.options is None:
+                continue
+            union = TypeSignaturePrimitive(name, tuple(self.fresh() for _ in definition.params))
+            snapshot = dict(self.bindings)
+            if self._fits(a, union) and self._fits(b, union):
                 return union
-    return None
+            self.bindings = snapshot
+        return None
+
+    def widen(self, var: TypeSignature, actual: TypeSignature) -> bool:
+        """If `var` is a flexible variable bound to a type that `actual` does not fit,
+        rebind it to a type that holds both, e.g., for the two branches of `ifElse`."""
+        if not (isinstance(var, TypeVariable) and var.flexible):
+            return False
+        while True:
+            bound = self.bindings.get(var.name)
+            if isinstance(bound, TypeVariable) and bound.flexible and bound.name in self.bindings:
+                var = bound
+            else:
+                break
+        if bound is None:
+            return False
+        joined = self.join(bound, actual)
+        if joined is None or self.occurs(var, joined):
+            return False
+        self.bindings[var.name] = joined
+        return True
 
 
 def derive_type(exp: PrimitiveExpression) -> TypeSignaturePrimitive:
     if exp.value is None:
-        return TypeSignaturePrimitive(BuiltInPrimitiveType.NONE)
+        return TypeSignaturePrimitive("None")
     if isinstance(exp.value, bool):
-        return TypeSignaturePrimitive(BuiltInPrimitiveType.BOOLEAN)
+        return TypeSignaturePrimitive("Boolean")
     if isinstance(exp.value, int):
-        return TypeSignaturePrimitive(BuiltInPrimitiveType.INTEGER)
+        return TypeSignaturePrimitive("Integer")
     if isinstance(exp.value, str):
-        return TypeSignaturePrimitive(BuiltInPrimitiveType.STRING)
+        return TypeSignaturePrimitive("String")
     raise TypeCheckException(f"Can not derive type of {exp}")

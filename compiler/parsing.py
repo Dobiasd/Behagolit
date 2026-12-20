@@ -6,7 +6,6 @@ by the ubiquefix resolution, because it depends on the shapes of the names.
 
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import Dict, List, Tuple, Type, TypeVar
 
@@ -16,10 +15,9 @@ from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunc
     Definition, Juxtaposition, Parenthesized
 from .lexing import Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, \
     LeftParenthesis, RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, \
-    ScopeClose, Hole
-from .type_checking import TypeAliases
-from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, BuiltInPrimitiveType, \
-    CustomPrimitiveType
+    ScopeClose, Hole, LeftBracket, RightBracket
+from .type_checking import TypeDefinition, TypeDefinitions
+from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, TypeVariable
 
 T = TypeVar("T", bound=Token)
 
@@ -30,10 +28,8 @@ class StructField:
     type_sig: TypeSignature
 
 
-def primitive_type(name: str) -> TypeSignaturePrimitive:
-    if name in ["Integer", "String", "Boolean", "None"]:
-        return TypeSignaturePrimitive(BuiltInPrimitiveType[name.upper()])
-    return TypeSignaturePrimitive(CustomPrimitiveType(name))
+def is_type_variable(name: str) -> bool:
+    return name[0].islower()
 
 
 class Parser:
@@ -83,11 +79,22 @@ class Parser:
     # --- grammar
 
     def type_sig(self) -> TypeSignature:
-        """`Integer`, or a function type like `(Integer, Boolean -> String)`.
+        """`Integer`, `List[a]`, a type variable `a`, or a function type like `(Integer, Boolean -> String)`.
         Commas between parameter types are optional. A `_` marks the position of the function
         among its parameters, e.g., `(Integer _ Integer -> Integer)` for an infix function."""
         if self.at(Name):
-            return primitive_type(self.expect(Name, "a type").value)
+            name = self.expect(Name, "a type").value
+            if is_type_variable(name):
+                return TypeVariable(name)
+            args: List[TypeSignature] = []
+            if self.at(LeftBracket):
+                self.next()
+                args.append(self.type_sig())
+                while self.at(Comma):
+                    self.next()
+                    args.append(self.type_sig())
+                self.expect(RightBracket, "]")
+            return TypeSignaturePrimitive(name, tuple(args))
         self.expect(LeftParenthesis, "a type")
         params: List[TypeSignature] = []
         left_arity = None
@@ -180,37 +187,55 @@ class Parser:
             fields.append(StructField(*self.typed_name()))
         return fields
 
-    def union(self) -> List[TypeSignaturePrimitive]:
+    def union(self) -> List[TypeSignature]:
         """The part after `Name := union`."""
-        options = [primitive_type(self.expect(Name, "a type").value)]
+        options = [self.type_sig()]
         while self.at(VerticalBar):
             self.next()
-            options.append(primitive_type(self.expect(Name, "a type").value))
+            options.append(self.type_sig())
         return options
 
-    def program(self) -> Tuple[Dict[str, Definition], TypeAliases]:
+    def type_header(self) -> Tuple[str, List[str]]:
+        """`Name` or `Name[a, b]` on the left of `:=`."""
+        name = self.expect(Name, "a type name").value
+        if is_type_variable(name):
+            raise self.error(f"Type names start with an uppercase letter: `{name}`.")
+        params: List[str] = []
+        if self.at(LeftBracket):
+            self.next()
+            params.append(self.expect(Name, "a type variable").value)
+            while self.at(Comma):
+                self.next()
+                params.append(self.expect(Name, "a type variable").value)
+            self.expect(RightBracket, "]")
+        self.expect(ColonEqual, ":=")
+        return name, params
+
+    def program(self) -> Tuple[Dict[str, Definition], TypeDefinitions]:
         definitions: Dict[str, Definition] = {}
-        type_aliases: TypeAliases = defaultdict(set)
+        types: TypeDefinitions = {}
         self.skip_semicolons()
         while self.peek() is not None:
             if self.at(ScopeOpen):
                 raise self.error("Unexpected indentation.")
-            if isinstance(self.peek(1), ColonEqual):
+            if isinstance(self.peek(1), (ColonEqual, LeftBracket)):
                 line = self.line()
-                name = self.expect(Name, "a type name").value
-                self.next()
+                name, params = self.type_header()
+                if name in types:
+                    raise ParseException(f"The type `{name}` is defined twice.", line)
                 kind = self.expect(Name, "struct or union").value
                 if kind == "struct":
-                    for definition_name, definition in struct_definitions(name, self.struct()).items():
+                    types[name] = TypeDefinition(params)
+                    for definition_name, definition in struct_definitions(name, params, self.struct()).items():
                         add_unique(definitions, definition_name, definition, line)
                 elif kind == "union":
-                    type_aliases[primitive_type(name)] = set(self.union())
+                    types[name] = TypeDefinition(params, self.union())
                 else:
                     raise ParseException(f"Expected struct or union, but found `{kind}`.", line)
             else:
                 add_unique(definitions, *self.definition())
             self.skip_semicolons()
-        return definitions, type_aliases
+        return definitions, types
 
 
 def describe_token(token: Token) -> str:
@@ -221,7 +246,8 @@ def describe_token(token: Token) -> str:
     if isinstance(token, StringConstant):
         return f'"{token.value}"'
     names = {Semicolon: "the end of the line", ScopeOpen: "an indentation", ScopeClose: "the end of a block",
-             LeftParenthesis: "`(`", RightParenthesis: "`)`", Comma: "`,`", Colon: "`:`", Assignment: "`=`",
+             LeftParenthesis: "`(`", RightParenthesis: "`)`", LeftBracket: "`[`", RightBracket: "`]`",
+             Comma: "`,`", Colon: "`:`", Assignment: "`=`",
              ColonEqual: "`:=`", Arrow: "`->`", VerticalBar: "`|`", Hole: "`_`", NoneConstant: "`none`"}
     return names.get(type(token), type(token).__name__)
 
@@ -233,9 +259,9 @@ def add_unique(definitions: Dict[str, Definition], name: str, definition: Defini
     definitions[name] = definition
 
 
-def struct_definitions(name: str, fields: List[StructField]) -> Dict[str, Definition]:
+def struct_definitions(name: str, params: List[str], fields: List[StructField]) -> Dict[str, Definition]:
     """A struct `Foo` provides the constructor `Foo` and an accessor `Foo.field` for each field."""
-    struct_type = primitive_type(name)
+    struct_type = TypeSignaturePrimitive(name, tuple(TypeVariable(p) for p in params))
     field_names = [f.name for f in fields]
     definitions: Dict[str, Definition] = {name: PrimitiveFunction(
         {}, TypeSignatureFunction([f.type_sig for f in fields], struct_type), field_names,
@@ -246,8 +272,8 @@ def struct_definitions(name: str, fields: List[StructField]) -> Dict[str, Defini
     return definitions
 
 
-def parse(tokens: List[Token]) -> Tuple[Dict[str, Definition], TypeAliases]:
-    """Parses a whole program into definitions and type aliases (unions)."""
+def parse(tokens: List[Token]) -> Tuple[Dict[str, Definition], TypeDefinitions]:
+    """Parses a whole program into definitions and type definitions (structs and unions)."""
     return Parser(tokens).program()
 
 

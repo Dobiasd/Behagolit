@@ -117,6 +117,8 @@ right).
       `% 3 == 0` is the function `x -> x % 3 == 0`.
 3. When a function has all its arguments, its result is processed by rule 2 again. So if the result is a function
    itself, it continues to consume atoms (that's currying: `foo 40 2` works if `foo 40` returns a function).
+   A returned function takes left arguments only if they are there; otherwise it's a value (no section). So
+   `(flip prepend)` is just the flipped function, even though it is infix.
 4. `x |> f a b` means `(f) x a b`. The pipe ends the expression on its left, which has to be a single value, and
    passes it as the first argument to the function on its right.
 5. At the end, a function still waiting becomes a partial application (`10 -` is `y -> 10 - y`), and exactly one value
@@ -174,9 +176,13 @@ parentheses, partial applications) get their shape from their type. That's neede
 returns a function, which then takes `2`. So the grammar is not context-free, but the parse is deterministic: there is
 never more than one candidate, and type checking happens after each step, not as a way to choose.
 
-Behagolit has no generics yet, so all these types are known from the declarations. With generics, a call result
-whose type is an unresolved type variable would be treated as a non-function value (and would need an annotation to be
-applied further).
+With generics, the type of a call result can be a type variable that is not known yet. Such a value is treated as a
+non-function. In practice, type variables are bound by the arguments before the result is needed: in `id square 3`,
+`id` gets `square`, so its result is known to be `(Integer -> Integer)` and takes `3`.
+
+The counterexample from the first attempt is no problem anymore: in `numbers map id`, `map` is infix, so `id` is its
+argument. That `id` could also take `numbers map` as its argument (both would type check) doesn't matter, because
+types never choose the parse.
 
 ### Prior art
 
@@ -216,4 +222,4 @@ which led to this second attempt.) Open questions:
 
 - Is "no operator precedence" (`1 + 2 * 3` is `9`) acceptable, or should mixing operators without parentheses be
   rejected?
-- How does it interact with generics and type inference? (Not implemented yet.)
+- Type inference: currently, every definition needs a type annotation.

@@ -33,16 +33,25 @@ Types never choose between parses. They only provide the shape of values that ar
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, FrozenSet, List, Optional, Sequence
 
-from .built_ins import built_in_types, BOOLEAN
+from .built_ins import built_in_types
 from .errors import TypeCheckException, UbiquefixException, BehagolitError
 from .expressions import Expression, Definition, Constant, CompoundFunction, PrimitiveFunction, Juxtaposition, \
     Parenthesized, Variable, PrimitiveExpression, Call, PartialCall, Section
-from .type_checking import TypeAliases, is_compatible, join_types, derive_type
-from .type_signatures import TypeSignature, TypeSignatureFunction, type_to_str, TypeSignatureAny
+from .type_checking import TypeContext, TypeDefinitions, derive_type
+from .type_signatures import TypeSignature, TypeSignatureFunction, type_variables
 
-Scope = Dict[str, TypeSignature]
+
+@dataclass(frozen=True)
+class ScopeEntry:
+    type_sig: TypeSignature
+    # The type variables that get fresh flexible variables on each use (empty for parameters,
+    # whose type variables belong to the enclosing definition).
+    generic: FrozenSet[str] = frozenset()
+
+
+Scope = Dict[str, ScopeEntry]
 
 PIPE = "|>"
 
@@ -111,9 +120,9 @@ def with_note(message: str, typed: Typed) -> str:
 
 
 class ExpressionResolver:
-    def __init__(self, scope: Scope, type_aliases: TypeAliases) -> None:
+    def __init__(self, scope: Scope, types: TypeContext) -> None:
         self.scope = scope
-        self.type_aliases = type_aliases
+        self.types = types
         self.stack: List[Typed] = []
         self.head: Optional[Pending] = None
         self.piped: Optional[Typed] = None
@@ -122,12 +131,12 @@ class ExpressionResolver:
 
     def resolve(self, atoms: Sequence[Expression]) -> Typed:
         if len(atoms) == 1 and not is_pipe(atoms[0]):
-            return resolve_atom(atoms[0], self.scope, self.type_aliases)
+            return resolve_atom(atoms[0], self.scope, self.types)
         for atom in atoms:
             if is_pipe(atom):
                 self.start_pipe(atoms)
                 continue
-            typed = resolve_atom(atom, self.scope, self.type_aliases)
+            typed = resolve_atom(atom, self.scope, self.types)
             if self.piped is not None:
                 self.continue_pipe(typed)
             elif self.head is not None:
@@ -166,32 +175,35 @@ class ExpressionResolver:
         piped = self.piped
         assert piped is not None
         self.piped = None
-        sig = function.type_sig
+        sig = self.types.resolve(function.type_sig)
         if not isinstance(sig, TypeSignatureFunction):
             raise UbiquefixException(f"`{PIPE}` needs a function on its right, not `{function.shown()}`.")
-        self.dispatch(Typed(function.exp, replace(sig, left_arity=0), function.source))
+        self.dispatch(replace(function, type_sig=replace(sig, left_arity=0)))
         assert self.head is not None
         self.head.source = [piped.shown(), PIPE, function.shown()]
         self.add_right_argument(piped, show=False)
 
     def check_argument(self, pending: Pending, arg: Typed, index: int) -> Typed:
         param_type = pending.function_type.params[index]
-        if not is_compatible(self.type_aliases, arg.type_sig, param_type):
+        if not self.types.fits(arg.type_sig, param_type) and not self.types.widen(param_type, arg.type_sig):
             raise TypeCheckException(with_note(
-                f"`{describe(pending.function.exp)}` expects {type_to_str(param_type)} as argument {index + 1}, "
-                f"but `{arg.shown()}` is {type_to_str(arg.type_sig)}", arg))
+                f"`{describe(pending.function.exp)}` expects {self.types.show(param_type)} as argument {index + 1}, "
+                f"but `{arg.shown()}` is {self.types.show(arg.type_sig)}", arg))
         return arg
 
-    def dispatch(self, typed: Typed) -> None:
-        sig = typed.type_sig
-        if not isinstance(sig, TypeSignatureFunction):
+    def dispatch(self, typed: Typed, is_result: bool = False) -> None:
+        sig = self.types.resolve(typed.type_sig)
+        # A value whose type is still an unknown type variable is not a function (see Ubiquefix.md).
+        if not isinstance(sig, TypeSignatureFunction) or (sig.left_arity == 0 and len(sig.params) == 0):
             self.stack.append(typed)
             return
-        pending = Pending(typed, [], [], [])
         k = sig.left_arity
-        if k == 0 and pending.right_arity == 0:
+        if is_result and len(self.stack) < k:
+            # A returned function only takes left arguments that are there. Otherwise, it's just a value.
             self.stack.append(typed)
             return
+        typed = replace(typed, type_sig=sig)
+        pending = Pending(typed, [], [], [])
         taken = self.stack[len(self.stack) - min(k, len(self.stack)):]
         del self.stack[len(self.stack) - len(taken):]
         missing = [self.placeholder(param, typed) for param in sig.params[:k - len(taken)]]
@@ -204,7 +216,7 @@ class ExpressionResolver:
 
     def placeholder(self, param_type: TypeSignature, function: Typed) -> Typed:
         if self.section_operator is None:
-            self.section_operator = describe(function.exp)
+            self.section_operator = function.shown()
         # `#` can not appear in names written by the user, so the parameter never hides one of them.
         typed = Typed(Variable(f"#{len(self.placeholders) + 1}"), param_type)
         self.placeholders.append(typed)
@@ -224,25 +236,7 @@ class ExpressionResolver:
     def finish(self, pending: Pending) -> None:
         args = pending.left + pending.right
         call = Call(pending.function.exp, [arg.exp for arg in args])
-        self.dispatch(Typed(call, self.result_type(pending.function, args), " ".join(pending.source)))
-
-    def result_type(self, function: Typed, args: List[Typed]) -> TypeSignature:
-        sig = function.type_sig
-        assert isinstance(sig, TypeSignatureFunction)
-        if isinstance(sig.return_type, TypeSignatureAny) and len(args) == 3:
-            # ifElse: the result has the type of both branches
-            joined = join_types(self.type_aliases, args[1].type_sig, args[2].type_sig)
-            if joined is None:
-                raise TypeCheckException(
-                    f"The branches of ifElse have incompatible types: "
-                    f"{type_to_str(args[1].type_sig)} and {type_to_str(args[2].type_sig)}.")
-            return joined
-        if isinstance(sig.params[0], TypeSignatureAny) and len(args) == 2 and sig.return_type == BOOLEAN:
-            # equal and ==
-            if not is_compatible(self.type_aliases, args[0].type_sig, args[1].type_sig):
-                raise TypeCheckException(
-                    f"Can not compare {type_to_str(args[0].type_sig)} with {type_to_str(args[1].type_sig)}.")
-        return sig.return_type
+        self.dispatch(Typed(call, pending.function_type.return_type, " ".join(pending.source)), is_result=True)
 
 
 def to_value(pending: Pending) -> Typed:
@@ -261,24 +255,26 @@ def is_pipe(atom: Expression) -> bool:
     return isinstance(atom, Variable) and atom.name == PIPE
 
 
-def resolve_atom(atom: Expression, scope: Scope, type_aliases: TypeAliases) -> Typed:
+def resolve_atom(atom: Expression, scope: Scope, types: TypeContext) -> Typed:
     if isinstance(atom, PrimitiveExpression):
         return Typed(atom, derive_type(atom), describe(atom))
     if isinstance(atom, Variable):
-        if atom.name not in scope:
+        entry = scope.get(atom.name)
+        if entry is None:
             raise TypeCheckException(f"Unknown name `{atom.name}`.")
-        return Typed(atom, scope[atom.name], atom.name)
+        return Typed(atom, types.instantiate(entry.type_sig, entry.generic), atom.name)
     if isinstance(atom, Parenthesized):
-        inner = resolve_expression(atom.inner, scope, type_aliases)
-        if isinstance(atom.inner, Variable) and isinstance(inner.type_sig, TypeSignatureFunction):
-            return Typed(inner.exp, replace(inner.type_sig, left_arity=0), describe(atom))
+        inner = resolve_expression(atom.inner, scope, types)
+        sig = types.resolve(inner.type_sig)
+        if isinstance(atom.inner, Variable) and isinstance(sig, TypeSignatureFunction):
+            return Typed(inner.exp, replace(sig, left_arity=0), describe(atom))
         return replace(inner, source=describe(atom))
     raise UbiquefixException(f"Unexpected atom: {atom}")
 
 
-def resolve_expression(exp: Expression, scope: Scope, type_aliases: TypeAliases) -> Typed:
+def resolve_expression(exp: Expression, scope: Scope, types: TypeContext) -> Typed:
     atoms = exp.atoms if isinstance(exp, Juxtaposition) else [exp]
-    return ExpressionResolver(scope, type_aliases).resolve(atoms)
+    return ExpressionResolver(scope, types).resolve(atoms)
 
 
 def definition_type(definition: Definition) -> TypeSignature:
@@ -286,28 +282,35 @@ def definition_type(definition: Definition) -> TypeSignature:
     return definition.type_sig
 
 
-def resolve_definition(name: str, definition: Definition, scope: Scope, type_aliases: TypeAliases) -> Definition:
-    """Resolves the body of a definition (and its sub-definitions) and checks its type."""
+def resolve_definition(name: str, definition: Definition, scope: Scope, types: TypeContext,
+                       rigid: FrozenSet[str] = frozenset()) -> Definition:
+    """Resolves the body of a definition (and its sub-definitions) and checks its type.
+    `rigid` are the type variables of the enclosing definitions."""
     if isinstance(definition, PrimitiveFunction):
         return definition  # only from the standard library and structs, we have to trust it
     try:
+        types.check_exists(definition_type(definition))
+        rigid = rigid | type_variables(definition_type(definition))
         inner_scope = dict(scope)
         if isinstance(definition, CompoundFunction):
-            inner_scope |= dict(zip(definition.parameters, definition.type_sig.params))
-        inner_scope |= {sub_name: definition_type(sub) for sub_name, sub in definition.sub_definitions.items()}
-        sub_definitions = {sub_name: resolve_definition(sub_name, sub, inner_scope, type_aliases)
+            inner_scope |= {param: ScopeEntry(param_type)
+                            for param, param_type in zip(definition.parameters, definition.type_sig.params)}
+        for sub_name, sub in definition.sub_definitions.items():
+            sub_type = definition_type(sub)
+            inner_scope[sub_name] = ScopeEntry(sub_type, frozenset(type_variables(sub_type) - rigid))
+        sub_definitions = {sub_name: resolve_definition(sub_name, sub, inner_scope, types, rigid)
                            for sub_name, sub in definition.sub_definitions.items()}
         if isinstance(definition, Constant):
-            resolved = resolve_expression(definition.expression, inner_scope, type_aliases)
+            resolved = resolve_expression(definition.expression, inner_scope, types)
             expected = definition.type_sig
         else:
             assert isinstance(definition, CompoundFunction)
-            resolved = resolve_expression(definition.body, inner_scope, type_aliases)
+            resolved = resolve_expression(definition.body, inner_scope, types)
             expected = definition.type_sig.return_type
-        if not is_compatible(type_aliases, resolved.type_sig, expected):
+        if not types.fits(resolved.type_sig, expected):
             raise TypeCheckException(with_note(
-                f"`{name}` should be {type_to_str(expected)}, but `{resolved.shown()}` "
-                f"is {type_to_str(resolved.type_sig)}", resolved))
+                f"`{name}` should be {types.show(expected)}, but `{resolved.shown()}` "
+                f"is {types.show(resolved.type_sig)}", resolved))
     except BehagolitError as e:
         e.locate(definition.line or None, name)
         raise
@@ -317,15 +320,31 @@ def resolve_definition(name: str, definition: Definition, scope: Scope, type_ali
 
 
 def global_scope(definitions: Dict[str, Definition]) -> Scope:
-    return built_in_types() | {name: definition_type(d) for name, d in definitions.items()}
+    types = built_in_types() | {name: definition_type(d) for name, d in definitions.items()}
+    # Every global definition is generic in all its type variables.
+    return {name: ScopeEntry(sig, frozenset(type_variables(sig))) for name, sig in types.items()}
 
 
-def check_types(definitions: Dict[str, Definition], type_aliases: TypeAliases) -> Dict[str, Definition]:
+def check_types(definitions: Dict[str, Definition], type_definitions: TypeDefinitions,
+                imported: Optional[Dict[str, Definition]] = None) -> Dict[str, Definition]:
     """Resolves the ubiquefix notation in all definitions and type checks them.
+    `imported` definitions (the prelude) can be used, and are already checked.
     Returns the definitions with all juxtapositions replaced by explicit (partial) calls."""
-    scope = global_scope(definitions)
-    return {name: resolve_definition(name, d, scope, type_aliases) for name, d in definitions.items()}
+    types = TypeContext(type_definitions)
+    for type_name, type_definition in type_definitions.items():
+        for option in type_definition.options or []:
+            try:
+                types.check_exists(option)
+            except BehagolitError as e:
+                e.locate(None, type_name)
+                raise
+    for name, definition in definitions.items():
+        if isinstance(definition, PrimitiveFunction):
+            types.check_exists(definition.type_sig)
+    scope = global_scope((imported or {}) | definitions)
+    return {name: resolve_definition(name, d, scope, types) for name, d in definitions.items()}
 
 
-def check_expression(exp: Expression, definitions: Dict[str, Definition], type_aliases: TypeAliases) -> Typed:
-    return resolve_expression(exp, global_scope(definitions), type_aliases)
+def check_expression(exp: Expression, definitions: Dict[str, Definition], type_definitions: TypeDefinitions,
+                     imported: Optional[Dict[str, Definition]] = None) -> Typed:
+    return resolve_expression(exp, global_scope((imported or {}) | definitions), TypeContext(type_definitions))
