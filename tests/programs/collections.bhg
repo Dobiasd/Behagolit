@@ -1,0 +1,17 @@
+# List literals, the newer list functions of the prelude, and strings.
+
+main:None ! Output =
+    [1, 2, 3, 4, 1] takeWhile (< 3) show
+    [1, 2, 3, 4, 1] dropWhile (< 3) show
+    [[1, 2], [], [3,],] map length show
+    [3, 1, 2, 1] sortBy (\x -> 0 - x) show
+    [10, 20, 30] replaceAt 1 0 show
+    [10, 20, 30] at 2 |> intToStr |> printLine
+    yesNo ([1, 2] any (> 1))
+    yesNo ([1, 2] all (> 1))
+    yesNo ([] all (> 1))
+    yesNo (["a", "b"] contains "b")
+    "a,b,,c" split "," joinedWith "|" |> printLine
+    "abc" characters reverse joinedWith "" |> printLine
+    show:None ! Output xs:List[Integer] _ = xs map intToStr joinedWith " " |> printLine
+    yesNo:None ! Output b:Boolean = ifElse b "yes" "no" |> printLine

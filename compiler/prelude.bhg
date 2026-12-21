@@ -42,3 +42,25 @@ reverse:List[a] xs:List[a] _ = xs fold (flip prepend) Empty
 flip:(b, a -> c) f:(a, b -> c) = \y x -> f x y
 
 joinedWith:String xs:List[String] _ separator:String = xs List.match "" \x rest -> rest fold (\text y -> text ++ separator ++ y) x
+
+# The elements at the start of `xs` for which `keep` is true.
+takeWhile:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest -> ifElse (keep x) (Node x (rest takeWhile keep)) Empty
+
+# `xs` without the elements at its start for which `skip` is true.
+dropWhile:List[a] ! e xs:List[a] _ skip:(a -> Boolean ! e) = xs List.match Empty \x rest -> ifElse (skip x) (rest dropWhile skip) xs
+
+any:Boolean ! e xs:List[a] _ test:(a -> Boolean ! e) = xs List.match false \x rest -> test x || rest any test
+
+all:Boolean ! e xs:List[a] _ test:(a -> Boolean ! e) = xs List.match true \x rest -> test x && rest all test
+
+contains:Boolean xs:List[a] _ x:a = xs any (== x)
+
+# The element at position `i` (starting at 0).
+at:a xs:List[a] _ i:Integer = xs drop i List.match (fail ("`at`: There is no element at " ++ intToStr i ++ ".")) \x rest -> x
+
+# `xs` with the element at position `i` replaced by `x`.
+replaceAt:List[a] xs:List[a] _ i:Integer x:a = xs take i append (Node x (xs drop (i + 1)))
+
+# `xs` sorted by `key`, from the smallest key to the largest. Elements with the same key keep their order.
+sortBy:List[a] ! e xs:List[a] _ key:(a -> Integer ! e) = xs fold (\sorted x -> sorted insertBy key x) Empty
+    insertBy:List[a] ! e sorted:List[a] _ k:(a -> Integer ! e) x:a = sorted List.match (Node x Empty) \y rest -> ifElse (k x < k y) (Node x sorted) (Node y (rest insertBy k x))

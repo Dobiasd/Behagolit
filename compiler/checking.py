@@ -331,7 +331,7 @@ class ExpressionChecker:
 
     def infer_call(self, exp: Call, env: Environment) -> Tuple[Type, Effects]:
         function, effects = self.infer(exp.function, env)
-        for arg in exp.args:
+        for index, arg in enumerate(exp.args):
             function = self.context.resolve(function)
             if isinstance(function, TypeVariable) and function.flexible:
                 # A function whose type is not known yet, like a parameter of a lambda.
@@ -339,11 +339,26 @@ class ExpressionChecker:
                 self.context.bind(function, FunctionType(param, result, frozenset({effect.name})))
                 function = self.context.resolve(function)
             if not isinstance(function, FunctionType):
+                if index == 0:
+                    raise error_at(
+                        f"`{exp.function.source}` is {self.context.show(function)}, not a function, so it can't be "
+                        f"applied to `{arg.source}` in `{exp.source}`.", arg.position)
                 raise error_at(
-                    f"`{exp.function.source}` is applied to too many arguments: "
-                    f"`{exp.source}` has {len(exp.args)} arguments.", arg.position)
+                    f"`{exp.function.source}` takes {index} argument{'s' if index > 1 else ''}, but gets "
+                    f"{len(exp.args)} in `{exp.source}`.", arg.position)
             arg_type, arg_effects = self.infer_argument(arg, env, function.param)
             if not self.context.fits(arg_type, function.param):
+                resolved = self.context.resolve(arg_type)
+                if isinstance(exp.function, Variable) and exp.function.source == "[" and \
+                        isinstance(resolved, TypeName) and resolved.args:
+                    expected_list = self.context.resolve(function.param)
+                    element = expected_list
+                    if isinstance(expected_list, TypeName) and expected_list.args:
+                        element = expected_list.args[0]
+                    raise error_at(
+                        f"The elements of a list must have the same type, but `{exp.args[0].source}` is "
+                        f"{self.context.show(element)}, and the elements after it are "
+                        f"{self.context.show(resolved.args[0])}.", arg.position)
                 raise error_at(
                     f"Argument `{arg.source}` of type {self.context.show(arg_type)} does not fit parameter of type "
                     f"{self.context.show(function.param)} of `{exp.function.source}`."

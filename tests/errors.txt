@@ -45,7 +45,7 @@ x:String = readLine
 
 ### an effectful function in a field, called later
 Box[a] := Box content:a
-main:None = Box.content (Box printLine) "x"
+main:None = (Box printLine) Box.content "x"
 --> error: line 2, in `main`: `main` has the effect Output, but does not declare it. Write `! Output` after its type.
 
 ### a function whose effects are not known yet, passed where a pure one is expected
@@ -135,11 +135,24 @@ main:None ! Output =
     printLine "b"
 --> error: line 4, column 5: The lines of a body must come before the sub-definitions.
 
-### a body line indented further
+### a line indented further continues the line above
 main:None ! Output =
     printLine "a"
         printLine "b"
---> error: line 3: A line of a body can't be indented further.
+--> error: line 3, column 9, in `main`: `printLine` takes 1 argument, but gets 3 in `printLine "a" printLine "b"`.
+
+### a body that starts indented further
+main:None ! Output =
+        printLine "a"
+--> error: line 2: A line of a body can't be indented further.
+
+### the elements of a list have different types
+main:None ! Output = ["a", 1] length |> intToStr |> printLine
+--> error: line 1, column 28, in `main`: The elements of a list must have the same type, but `"a"` is String, and the elements after it are Integer.
+
+### a list without its ]
+main:None ! Output = [1, 2 |> intToStr |> printLine
+--> error: line 1, column 43, in `main`: Expected ] at the end of the list.
 
 ### a constructor line without |
 Color :=
@@ -189,3 +202,11 @@ main:None ! Output = ifElse (square == square) "yes" "no" |> printLine
 main:None ! Output = ifElse ((square) == (square)) "yes" "no" |> printLine
     square:Integer x:Integer = x * x
 --> error: Functions can't be compared.
+
+### an index that is not in the list
+main:None ! Output = [1, 2] at 2 |> intToStr |> printLine
+--> error: `at`: There is no element at 2.
+
+### fail
+main:None ! Output = fail "Something went wrong." |> printLine
+--> error: Something went wrong.

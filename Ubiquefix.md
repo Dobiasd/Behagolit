@@ -133,6 +133,21 @@ An expression is read from left to right:
 8. **Lines**: a body can go on over indented lines (before the sub-definitions). Each line is a step, like after a
    `;`, unless it starts with a name that is missing its left argument, or with `|>`: then it continues the previous
    line, whose whole expression is that argument. A line ends a lambda.
+9. **Indentation**: a line indented further than the line above continues it, as if both were one line. So do the
+   lines under a body that starts on the line of the `=` (before the sub-definitions). This is how a long
+   expression, like a nested `ifElse` or a list, goes over several lines:
+
+```
+winningLines:List[List[Integer]] = [
+    [0, 1, 2], [3, 4, 5], [6, 7, 8],
+    [0, 3, 6], [1, 4, 7], [2, 5, 8],
+    [0, 4, 8], [2, 4, 6]]
+
+moreTerms:Parsed left:Parsed _ =
+    ifElse (left nextIs "+") (left combine (+) term moreTerms)
+        (ifElse (left nextIs "-") (left combine (-) term moreTerms)
+            left)
+```
 
 ```
 main:None ! Output =
@@ -238,3 +253,37 @@ have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 
 Still unknown. The pipeline style reads nicely, and the rules are small. (The first attempt was discussed
 [on Reddit](https://www.reddit.com/r/ProgrammingLanguages/comments/1f2jofh/idea_ubiquefix_functioncall_syntax_prefix_infix/),
 which led to this second attempt.)
+
+### Lessons from writing real programs
+
+The [calculator](examples/calculator.bhg), [tic-tac-toe](examples/tic_tac_toe.bhg) and
+[word count](examples/word_count.bhg) examples were written to find out how the language feels beyond small examples.
+
+What worked well:
+
+- Pipelines read like a description of the job, especially one step per line:
+  `readLines`, `map (split " ")`, `fold append Empty`, `counted`, `sortBy ...`, `take 5`, `forEach ...`.
+- Tagged unions and `T.match` with lambdas made the recursive-descent parser short. Sections like `(< 3)` and
+  `(== s)` replaced many small lambdas.
+- The effect checks never got in the way, and the type errors pointed at the right place.
+
+What was missing, and was added:
+
+- List literals (`[1, 2, 3]`). Without them, the winning lines of tic-tac-toe were a wall of `Node`.
+- Long expressions over several lines (rule 9). Nested `ifElse` on one line was the main readability problem.
+- Strings: `characters`, `split`. Lists: `takeWhile`, `dropWhile`, `any`, `all`, `contains`, `at`, `replaceAt`,
+  `sortBy`. And `fail` for cases that can't happen.
+- Accessors became postfix (`p Point.x`), so they read in the same direction as the rest:
+  `left Parsed.value - right Parsed.value`.
+
+What is still awkward:
+
+- You have to know the shape of each name to read or write a line. The typical mistakes were `c isWord` for a
+  prefix `isWord`, and `show [1, 2] takeWhile (< 3)`, where the prefix `show` takes only `[1, 2]`. The error messages
+  catch both, but the cost is real. Making "subject-first" functions (like `show`, `isWord`) infix or postfix
+  helps, and is a convention worth following.
+- A named infix function binds tighter than anything, and takes its right arguments as atoms:
+  `left Parsed.value op (right Parsed.value)` needs the parentheses.
+- Several branches need nested `ifElse`. A multi-way conditional (guards) would read better.
+- A sub-definition with effects runs again on each use, so `move:String ! Input = readLine` can't be used to name
+  an input. The way out is a helper function: `readLine |> move`.

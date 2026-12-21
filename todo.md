@@ -2,7 +2,6 @@
 
 - xor
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
-- support list literals
 - type aliases?
 - automatic toString for every custom type?
 - traits/interfaces
@@ -20,7 +19,6 @@
   automatically -> thread safety becomes type safety
 - support extensible records (structural typing for structs)?
 - use nominal typing, but perhaps do allow structural typing for assignments with annotation?
-- can return values be unused? if so error when this happens
 - higher kinded types for functors, monads, etc. zum definieren vielleicht types: ":" generics: "::", higher-kinded
   types: ":::"?
 - Compile time functions statt generics wie in
@@ -46,7 +44,6 @@
 - floats und double wie in IEEE-754, float32, float64
 - easily create new types to avoid boolean
   blindness: https://github.com/quchen/articles/blob/master/algebraic-blindness.md https://softwareengineering.stackexchange.com/a/147983/104636
-- allow trailing comma in enumerations such as argument and parameter lists, also leading commas?
 - compiler targets: php, c (llvm), JS (/webasm)
 - units-of-measure like in F#: https://fsharpforfunandprofit.com/posts/units-of-measure/
 - type safe / size save arrays/vectors/matrices. Append etc. wär mit freier function die ownership nimmt. append : vec<

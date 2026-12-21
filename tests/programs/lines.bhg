@@ -28,8 +28,21 @@ main:None ! Output =
     Rectangle 2 3 Shape.match (\r -> "circle") (\w h -> intToStr (w * h)) |> printLine
     printLine (Blue Color.match "red" "green" "blue")
     printLine (intToStr nine)
+    printLine (intToStr seven)
+    squares map intToStr joinedWith ", " |> printLine
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 
-# A body can start on the line of the `=`. A continuing line takes the whole previous line: (1 + 2) * 3.
-nine:Integer = 1 + 2
+# A continuing line takes the whole previous line: (1 + 2) * 3.
+nine:Integer =
+    1 + 2
     * 3
+
+# If the body starts on the line of the `=`, the lines under it go on with it, as if they were on the same line.
+seven:Integer = 1 + 2
+    * 3
+
+# The same for a line indented further than the line above it.
+squares:List[Integer] =
+    [1, 2, 3]
+        map \x ->
+            x * x

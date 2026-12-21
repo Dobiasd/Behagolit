@@ -3,7 +3,7 @@
 - a constructor for each option: `Node 1 Empty` (`Empty` is a constant, because it has no fields),
 - `List.match`, which tells the options apart: `xs List.match onEmpty onNode` is `onEmpty` for an empty list,
   and `onNode` called with the fields (`head` and `tail`) for a `Node`. Only the matching branch is evaluated.
-- for types with only one constructor (structs), an accessor for each field, like `Point.x`.
+- for types with only one constructor (structs), a postfix accessor for each field: `p Point.x`.
 """
 
 from typing import Dict, List
@@ -39,7 +39,7 @@ def type_definitions(td: TypeDefinition) -> Dict[str, Definition]:
 
             name = f"{td.name}.{field_name}"
             definitions[name] = Definition(name, [Parameter("value", td.type)], field_type, frozenset(), None,
-                                           Shape(0, 1), impl=access)
+                                           Shape(1, 0), impl=access)
     definitions[f"{td.name}.match"] = match_definition(td)
     return definitions
 

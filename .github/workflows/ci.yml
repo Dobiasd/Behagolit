@@ -20,4 +20,7 @@ jobs:
         run: |
           mypy --strict compiler/*.py
           python3 -m unittest compiler/test_behagolit.py
-          for example in examples/*.bhg; do python3 -m compiler "$example" < /dev/null; done
+          for example in examples/*.bhg; do
+            input="${example%.bhg}.in"; [ -f "$input" ] || input=/dev/null
+            python3 -m compiler "$example" < "$input" > /dev/null
+          done

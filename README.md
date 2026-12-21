@@ -70,7 +70,7 @@ area:Integer shape:Shape _ = shape Shape.match (\r -> 3 * r * r) (\w h -> w * h)
 ```
 
 Only the matching branch is evaluated. A type with a single constructor (a struct) also gets an accessor for each
-field: `Point.x p`.
+field, which is postfix: `p Point.x`.
 
 ## Evaluation and effects
 
@@ -102,6 +102,8 @@ main:None ! Input, Output =
 The value of a step (except the last one) is not used, so a step without effects would do nothing. That's an error,
 so a line that was meant to continue the previous one can't be silently ignored.
 
+A long expression continues on the lines indented under it (see [rule 9](Ubiquefix.md)).
+
 A definition without parameters is evaluated when it's first used. A pure one keeps its value (once per call of the
 function it's defined in, for sub-definitions); one with effects runs again at each use, so
 `line:String ! Input = readLine` reads a new line each time. `readLines` reads all remaining lines into a list:
@@ -118,10 +120,24 @@ map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Nod
 So `xs map square` has no effects, and `xs map shout` has whatever `shout` has. `filter`, `fold` and `forEach`
 work the same way.
 
+## Lists and strings
+
+`[1, 2, 3]` is a list (`Node 1 (Node 2 (Node 3 Empty))`). The [prelude](compiler/prelude.bhg) has the usual list
+functions (`map`, `filter`, `fold`, `take`, `drop`, `takeWhile`, `any`, `all`, `contains`, `at`, `sortBy`, ...).
+Strings are joined with `++` and taken apart with `characters` (`"ab" characters` is `["a", "b"]`) and `split`
+(`"a b" split " "` is `["a", "b"]`). `fail "message"` stops the program with an error.
+
+## Examples
+
+The [examples](examples) include a [calculator](examples/calculator.bhg) (a recursive-descent parser),
+[tic-tac-toe](examples/tic_tac_toe.bhg) and a [word count](examples/word_count.bhg). Each has the input and the
+output of a run next to it.
+
 ## Usage
 
 ```
 python3 -m compiler examples/sum_of_squares.bhg
+python3 -m compiler examples/tic_tac_toe.bhg
 python3 -m unittest compiler/test_behagolit.py
 ```
 

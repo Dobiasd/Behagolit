@@ -32,7 +32,7 @@ flip prepend  =>  (List[?], ? -> List[?])
 
 # Types decide nothing about the structure, they only check it.
 numbers map (map square) sum  =>  error: line 1, column 14: Argument `map square` of type (List[Integer] -> List[Integer]) does not fit parameter of type (Integer -> ?) of `map`.
-1 2  =>  error: line 1, column 3: `1` is applied to too many arguments: `1 2` has 1 arguments.
+1 2  =>  error: line 1, column 3: `1` is Integer, not a function, so it can't be applied to `2` in `1 2`.
 square "a"  =>  error: line 1, column 8: Argument `"a"` of type String does not fit parameter of type Integer of `square`.
 ifElse true 1 "a"  =>  error: line 1, column 15: Argument `"a"` of type String does not fit parameter of type Integer of `ifElse`.
 
@@ -59,7 +59,8 @@ Circle 2 Shape.match (\r -> printLine "circle") (\w h -> none)  =>  None ! Outpu
 Just 3 Maybe.match 0 (\x -> x + 1)  =>  Integer
 numbers List.match (printLine "empty") \x rest -> none  =>  None ! Output
 Just 3 Maybe.match "nothing" (\x -> x + 1)  =>  error: line 1, column 31: Argument `\x -> x + 1` of type (Integer -> Integer) does not fit parameter of type (Integer -> String) of `Maybe.match`.
-Point.x (Point 1 2)  =>  Integer
+Point 1 2 |> Point.x  =>  Integer
+(Point 1 2) Point.y  =>  Integer
 Nothing  =>  Maybe[?]
 # Accessors only exist for types with a single constructor.
-Shape.radius (Circle 1)  =>  error: line 1, column 1: Unknown name `Shape.radius`.
+(Circle 1) Shape.radius  =>  error: line 1, column 12: Unknown name `Shape.radius`.

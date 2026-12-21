@@ -1,0 +1,19 @@
+# Prints the five most frequent words of the input, with how often they occur.
+
+Count := Count word:String times:Integer
+
+main:None ! Input, Output =
+    readLines
+    map (split " ")
+    fold append Empty
+    counted
+    sortBy (\c -> 0 - c Count.times)
+    take 5
+    forEach \c -> c Count.word ++ ": " ++ intToStr (c Count.times) |> printLine
+
+counted:List[Count] words:List[String] _ = words fold add Empty
+
+add:List[Count] counts:List[Count] _ word:String =
+    ifElse (counts any isWord) (counts map increment) (counts append [Count word 1])
+    isWord:Boolean c:Count = c Count.word == word
+    increment:Count c:Count = ifElse (isWord c) (Count word (c Count.times + 1)) c

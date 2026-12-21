@@ -84,9 +84,15 @@ class TokenReader:
     def source(self, start: int) -> str:
         """The source code from the token at `start` up to the current token."""
         first, last = self.tokens[start], self.tokens[self.pos - 1]
-        if first.line != last.line or not first.line:
+        if not first.line or not last.line:
             return ""
-        return self.lines[first.line - 1][first.column - 1:last.end - 1]
+        if first.line == last.line:
+            return self.lines[first.line - 1][first.column - 1:last.end - 1]
+        # An expression that goes on over several lines (see `continuation`).
+        parts = [self.lines[first.line - 1][first.column - 1:]]
+        parts += self.lines[first.line:last.line - 1]
+        parts.append(self.lines[last.line - 1][:last.end - 1])
+        return " ".join(" ".join(part.split()) for part in parts if part.strip())
 
     def position(self, start: int) -> Tuple[int, int]:
         return self.tokens[start].line, self.tokens[start].column
@@ -176,7 +182,7 @@ class ExpressionParser(TokenReader):
         return f"{self.carried.source} {text}" if start == 0 and self.carried is not None else text
 
     def at_end(self) -> bool:
-        return self.peek() is None or self.at(RightParenthesis)
+        return self.peek() is None or self.at(RightParenthesis, RightBracket, Comma)
 
     def finish(self) -> None:
         if self.peek() is not None:
@@ -297,8 +303,32 @@ class ExpressionParser(TokenReader):
             return content, is_section
         if isinstance(token, Backslash):
             return self.lambda_(scope, start), False
+        if isinstance(token, LeftBracket):
+            return self.list_literal(scope, start), False
         self.pos -= 1
         raise self.error(f"Unexpected {describe_token(token)}.")
+
+    def list_literal(self, scope: Scope, start: int) -> Expression:
+        """`[a, b, c]` is `Node a (Node b (Node c Empty))`."""
+        elements: List[Expression] = []
+        while not self.at(RightBracket):
+            if self.peek() is None:
+                raise self.error("Expected ] at the end of the list.")
+            if elements:
+                self.expect(Comma, ", or ]")
+                if self.at(RightBracket):
+                    break  # a comma after the last element
+            elements.append(self.full_expression(scope))
+        end = self.expect(RightBracket, "]")
+        source = self.source(start)
+        result: Expression = Variable("Empty", position=(end.line, end.column), source="[]")
+        for index in reversed(range(len(elements))):
+            element = elements[index]
+            rest = ", ".join(e.source for e in elements[index:])
+            # The source `[` tells the type checker that it's a list literal, for its error messages.
+            result = Call(Variable("Node", position=element.position, source="["), (element, result),
+                          position=element.position, source=source if index == 0 else f"[{rest}]")
+        return result
 
     def atoms(self, count: int, scope: Scope) -> List[Expression]:
         """Up to `count` arguments of a named function. Fewer at the end give a partial application."""
@@ -431,7 +461,9 @@ class Parser(TokenReader):
         sub_headers: List[Header] = []
         if self.at(ScopeOpen):
             self.next()
-            # The indented block has more lines of the body, then the sub-definitions.
+            # The indented block has more lines of the body, then the sub-definitions. If the body starts on the line
+            # of the `=`, its other lines continue that line. Otherwise, each line is a step (see `parse_body`).
+            continues_first_line = bool(first_line)
             while not self.at(ScopeClose):
                 if self.at(Name) and isinstance(self.peek(1), Colon):
                     sub_headers.append(self.header())
@@ -439,8 +471,10 @@ class Parser(TokenReader):
                     raise self.error("The lines of a body must come before the sub-definitions.")
                 elif self.at(ScopeOpen):
                     raise self.error("A line of a body can't be indented further.")
+                elif continues_first_line:
+                    body[0] += self.line_tokens() + self.continuation()
                 else:
-                    body.append(self.line_tokens())
+                    body.append(self.line_tokens() + self.continuation())
             self.expect(ScopeClose, "the end of the indented block")
         if not body:
             raise ParseException(f"Expected the body of `{name}`.", line)
@@ -458,6 +492,23 @@ class Parser(TokenReader):
             raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.", line)
         definition = Definition(name, params, result_type, effects, None, shape, line=line)
         return Header(definition, body, sub_headers)
+
+    def continuation(self) -> List[Token]:
+        """The tokens of the lines that are indented further than a line of a body. They continue that line."""
+        tokens: List[Token] = []
+        if not self.at(ScopeOpen):
+            return tokens
+        depth = 0
+        while True:
+            token = self.next()
+            if isinstance(token, ScopeOpen):
+                depth += 1
+            elif isinstance(token, ScopeClose):
+                depth -= 1
+                if depth == 0:
+                    return tokens
+            elif not isinstance(token, LineEnd):
+                tokens.append(token)
 
     def line_tokens(self) -> List[Token]:
         """The tokens up to the end of the line."""

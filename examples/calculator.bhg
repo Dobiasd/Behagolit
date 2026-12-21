@@ -1,0 +1,63 @@
+# A calculator: reads arithmetic expressions, one per line, and prints their values.
+# For example, `2 * (3 + 4) - -1` is 15.
+
+Token := Number value:Integer | Symbol text:String
+
+# A value, and the tokens after the part that was parsed for it.
+Parsed := Parsed value:Integer rest:List[Token]
+
+main:None ! Input, Output = readLines forEach \line -> line ++ " = " ++ (line characters tokens evaluate) |> printLine
+
+evaluate:String tokens:List[Token] _ =
+    result Parsed.rest List.match (result Parsed.value |> intToStr) \t rest -> "error"
+    result:Parsed = tokens expression
+
+tokens:List[Token] chars:List[String] _ =
+    chars List.match Empty \c rest ->
+        ifElse (c == " ") (rest tokens)
+            (ifElse (c isDigit) (number chars)
+                (Node (Symbol c) (rest tokens)))
+    number:List[Token] digits:List[String] =
+        Node (Number (digits takeWhile isDigit joinedWith "" |> strToInt)) (digits dropWhile isDigit tokens)
+
+isDigit:Boolean c:String _ = "0123456789" characters contains c
+
+# expression = term (("+" | "-") term)*
+expression:Parsed tokens:List[Token] _ = tokens term moreTerms
+
+moreTerms:Parsed left:Parsed _ =
+    ifElse (left nextIs "+") (left combine (+) term moreTerms)
+        (ifElse (left nextIs "-") (left combine (-) term moreTerms)
+            left)
+
+# term = factor (("*" | "/") factor)*
+term:Parsed tokens:List[Token] _ = tokens factor moreFactors
+
+moreFactors:Parsed left:Parsed _ =
+    ifElse (left nextIs "*") (left combine (*) factor moreFactors)
+        (ifElse (left nextIs "/") (left combine (/) factor moreFactors)
+            left)
+
+# factor = number | "(" expression ")" | "-" factor
+factor:Parsed tokens:List[Token] _ =
+    tokens List.match failed \token rest ->
+        token Token.match (\n -> Parsed n rest) \s ->
+            ifElse (s == "(") (rest expression skip ")")
+                (ifElse (s == "-") (rest factor negated)
+                    failed)
+    failed:Parsed = Parsed 0 [Symbol "?"]
+
+negated:Parsed p:Parsed _ = Parsed (0 - p Parsed.value) (p Parsed.rest)
+
+# Whether the next token is the symbol `s`.
+nextIs:Boolean p:Parsed _ s:String =
+    p Parsed.rest List.match false \token rest -> token Token.match (\n -> false) (== s)
+
+# Skips the next token, which should be the symbol `s`.
+skip:Parsed p:Parsed _ s:String =
+    ifElse (p nextIs s) (Parsed (p Parsed.value) (p Parsed.rest drop 1)) (Parsed 0 [Symbol "?"])
+
+# Skips the operator after `left`, parses the right operand with `parse`, and combines both with `op`.
+combine:Parsed left:Parsed _ op:(Integer _ Integer -> Integer) parse:(List[Token] -> Parsed) =
+    Parsed (left Parsed.value op (right Parsed.value)) (right Parsed.rest)
+    right:Parsed = left Parsed.rest drop 1 |> parse

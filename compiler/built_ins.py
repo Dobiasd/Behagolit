@@ -53,10 +53,14 @@ def read_line() -> Value:
 
 def read_lines() -> Value:
     """All remaining lines, as a `List[String]` from the prelude."""
-    lines = [line.removesuffix("\n") for line in io.stdin.readlines()]
+    return to_list([line.removesuffix("\n") for line in io.stdin.readlines()])
+
+
+def to_list(items: List[Value]) -> Value:
+    """A Python list as a `List` from the prelude."""
     result: Value = Data("Empty", ())
-    for line in reversed(lines):
-        result = Data("Node", (line, result))
+    for item in reversed(items):
+        result = Data("Node", (item, result))
     return result
 
 
@@ -65,6 +69,10 @@ def str_to_int(text: Value) -> Value:
         return int(as_str(text).strip())
     except ValueError:
         raise BehagolitError(f"`strToInt`: \"{as_str(text)}\" is not an integer.") from None
+
+
+def fail(message: Value) -> Value:
+    raise BehagolitError(as_str(message))
 
 
 def int_op(op: Callable[[int, int], int | bool]) -> Callable[[Value, Value], Value]:
@@ -90,8 +98,8 @@ def logical_or(a: Thunk, b: Thunk) -> Value:
 
 
 def function(name: str, params: List[Type], result: Type, impl: Callable[..., Value], infix: bool = False,
-             effects: FrozenSet[str] = frozenset(), lazy: bool = False) -> Definition:
-    left = 1 if infix else 0
+             effects: FrozenSet[str] = frozenset(), lazy: bool = False, postfix: bool = False) -> Definition:
+    left = 1 if infix or postfix else 0
     return Definition(name, [Parameter(f"p{i}", t) for i, t in enumerate(params)], result, effects, None,
                       Shape(left, len(params) - left), impl=impl, lazy=lazy)
 
@@ -122,11 +130,18 @@ def built_ins() -> Dict[str, Definition]:
         constant("readLines", TypeName("List", (STRING,)), read_lines, INPUT),
         function("strToInt", [STRING], INTEGER, str_to_int),
         function("intToStr", [INTEGER], STRING, lambda n: str(as_int(n))),
+        function("characters", [STRING], TypeName("List", (STRING,)), lambda s: to_list(list(as_str(s))),
+                 postfix=True),
+        # `"a b" split " "` is the list "a", "b". Empty parts are left out.
+        function("split", [STRING, STRING], TypeName("List", (STRING,)),
+                 lambda s, sep: to_list([part for part in as_str(s).split(as_str(sep)) if part]), infix=True),
         function("concat", [STRING, STRING], STRING, lambda a, b: as_str(a) + as_str(b)),
         function("++", [STRING, STRING], STRING, lambda a, b: as_str(a) + as_str(b), infix=True),
         function("equal", [A, A], BOOLEAN, equal),
         function("==", [A, A], BOOLEAN, equal, infix=True),
         function("!=", [A, A], BOOLEAN, lambda a, b: not equal(a, b), infix=True),
+        # Stops the program with an error, for cases that can't happen if the program is right.
+        function("fail", [STRING], A, fail),
         function("not", [BOOLEAN], BOOLEAN, lambda a: not as_bool(a)),
         # Lazy: they evaluate only the arguments they need.
         function("&&", [BOOLEAN, BOOLEAN], BOOLEAN, logical_and, infix=True, lazy=True),
