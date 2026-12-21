@@ -130,11 +130,12 @@ An expression is read from left to right:
 7. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis or the end of the line,
    including any `;`. So `numbers map \x -> x * 2` works without parentheses, but `numbers map (\x -> x * 2) sum`
    needs them.
-8. **Lines**: a body can go on over indented lines (before the sub-definitions). Each line is a step, like after a
-   `;`, unless it starts with a name that is missing its left argument, or with `|>`: then it continues the previous
+8. **Lines**: a body can start on the line after the `=` and go on over several indented lines (before the
+   sub-definitions). Each line is a step, like after a `;`, unless it starts with a name that is missing its left argument, or with `|>`: then it continues the previous
    line, whose whole expression is that argument. A line ends a lambda.
-9. **Indentation**: a line indented further than the line above continues it, as if both were one line. So do the
-   lines under a body that starts on the line of the `=` (before the sub-definitions). This is how a long
+9. **Indentation**: a line indented under another one continues it, as if both were one line. A body that starts on
+   the line of the `=` counts as indented less than the block under it, so the lines under it (before the
+   sub-definitions) continue it, and are not steps. This is how a long
    expression, like a nested `ifElse` or a list, goes over several lines:
 
 ```
@@ -246,7 +247,9 @@ have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 
 - A line that starts with a name that is missing its left argument continues the previous line, the same way as a
   section takes the value on its left. So a long pipeline can have one step per line, without a pipe operator.
   A step whose value is not used must have effects; otherwise, it's an error, so a line that was meant to continue
-  the previous one, but doesn't, is not silently ignored.
+  the previous one, but doesn't, is not silently ignored. (A consequence: an assertion like
+  `ifElse bad (fail "...") none` can't be a step of its own, because `fail` is pure. It has to wrap the rest instead:
+  `ifElse bad (fail "...") (...)`.)
 
 ### Is it good?
 

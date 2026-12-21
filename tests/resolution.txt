@@ -100,3 +100,8 @@ printLine "a" ;  =>  error: line 1, column 15: Expected an expression after `;`.
 
 unknown 1  =>  error: line 1, column 1: Unknown name `unknown`.
 (1 + 2  =>  error: line 1, column 6: Expected ), but found the end of the line.
+# List literals. Each element is a whole expression; a section or a lambda ends at the comma.
+[1, 2 + 3, numbers sum]  =>  (Node 1 (Node (+ 2 3) (Node (sum numbers) Empty)))
+[+ 1, \x -> x]  =>  (Node (\# -> (+ # 1)) (Node (\x -> x) Empty))
+[]  =>  Empty
+[1] map square  =>  (map (Node 1 Empty) square)

@@ -210,3 +210,23 @@ main:None ! Output = [1, 2] at 2 |> intToStr |> printLine
 ### fail
 main:None ! Output = fail "Something went wrong." |> printLine
 --> error: Something went wrong.
+
+### the lines under a body on the line of the = continue it
+main:None ! Output = printLine "a"
+    printLine "b"
+--> error: line 2, column 5, in `main`: `printLine` takes 1 argument, but gets 3 in `printLine "a" printLine "b"`.
+
+### a sub-definition named like a constructor of the prelude
+main:None ! Output = [1] length |> intToStr |> printLine
+    Empty:Integer = 3
+--> error: line 2: `Empty` comes with the type `List` of the prelude, so it can't be defined again.
+
+### split with an empty separator
+main:None ! Output = "abc" split "" joinedWith "," |> printLine
+--> error: `split`: The separator is empty. (`characters` splits a string into its characters.)
+
+### a pure step that only fails
+main:None ! Output =
+    ifElse false (fail "x") none
+    printLine "ok"
+--> error: line 2, column 5, in `main`: The value of `ifElse false (fail "x") none` is not used, and it has no effects.

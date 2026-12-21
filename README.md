@@ -82,8 +82,8 @@ two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Funct
 The type checker rejects undeclared effects, and a function with an effect can't be passed where a pure function is
 expected. Creating a lambda, a section or a partial application has no effect; calling it later does.
 
-`a ; b` evaluates `a`, then `b`. A body can also go on over indented lines (before the sub-definitions), where each
-line is such a step, unless it starts with a name that is missing its left argument (or with `|>`); then it continues
+`a ; b` evaluates `a`, then `b`. A body can also start on the line after the `=` and go on over indented lines
+(before the sub-definitions), where each line is such a step, unless it starts with a name that is missing its left argument (or with `|>`); then it continues
 the previous line:
 
 ```

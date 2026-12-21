@@ -6,7 +6,7 @@ import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, Optional, TextIO, TypeVar
+from typing import Callable, Dict, Iterable, Iterator, Optional, TextIO, TypeVar
 
 from . import built_ins
 from .data_types import type_definitions
@@ -46,15 +46,24 @@ def prelude() -> Program:
     return load(PRELUDE_PATH.read_text(encoding="utf-8"), scope, type_env, {}, {})
 
 
+def all_definitions(definitions: Iterable[Definition]) -> Iterator[Definition]:
+    """The definitions, and their sub-definitions."""
+    for definition in definitions:
+        yield definition
+        yield from all_definitions(definition.where.values())
+
+
 def load(source: str, scope: Scope, type_env: TypeEnvironment, known_types: TypeDefinitions,
          prelude_definitions: Dict[str, Definition]) -> Program:
     definitions, types = parse(source, lex(source), scope)
     for name in types.keys() & known_types.keys():
         raise BehagolitError(f"The type `{name}` is already defined in the prelude.", types[name].line)
     # Other names of the prelude can be defined again, but not the ones that come with its types.
+    # (Also not in sub-definitions: list literals like `[1]` use `Node` and `Empty`.)
+    nested = {d.name: d for d in all_definitions(definitions.values())}
     for known in known_types.values():
-        for name in type_definitions(known).keys() & definitions.keys():
-            line = definitions[name].line or next(
+        for name in type_definitions(known).keys() & nested.keys():
+            line = nested[name].line or next(
                 (t.line for t in types.values() if name in type_definitions(t)), None)
             raise BehagolitError(f"`{name}` comes with the type `{known.name}` of the prelude, "
                                  f"so it can't be defined again.", line)

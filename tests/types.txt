@@ -61,6 +61,7 @@ numbers List.match (printLine "empty") \x rest -> none  =>  None ! Output
 Just 3 Maybe.match "nothing" (\x -> x + 1)  =>  error: line 1, column 31: Argument `\x -> x + 1` of type (Integer -> Integer) does not fit parameter of type (Integer -> String) of `Maybe.match`.
 Point 1 2 |> Point.x  =>  Integer
 (Point 1 2) Point.y  =>  Integer
+[Point 1 2] map Point.x  =>  List[Integer]
 Nothing  =>  Maybe[?]
 # Accessors only exist for types with a single constructor.
 (Circle 1) Shape.radius  =>  error: line 1, column 12: Unknown name `Shape.radius`.

@@ -71,6 +71,12 @@ def str_to_int(text: Value) -> Value:
         raise BehagolitError(f"`strToInt`: \"{as_str(text)}\" is not an integer.") from None
 
 
+def split(text: Value, separator: Value) -> Value:
+    if not as_str(separator):
+        raise BehagolitError("`split`: The separator is empty. (`characters` splits a string into its characters.)")
+    return to_list([part for part in as_str(text).split(as_str(separator)) if part])
+
+
 def fail(message: Value) -> Value:
     raise BehagolitError(as_str(message))
 
@@ -133,8 +139,7 @@ def built_ins() -> Dict[str, Definition]:
         function("characters", [STRING], TypeName("List", (STRING,)), lambda s: to_list(list(as_str(s))),
                  postfix=True),
         # `"a b" split " "` is the list "a", "b". Empty parts are left out.
-        function("split", [STRING, STRING], TypeName("List", (STRING,)),
-                 lambda s, sep: to_list([part for part in as_str(s).split(as_str(sep)) if part]), infix=True),
+        function("split", [STRING, STRING], TypeName("List", (STRING,)), split, infix=True),
         function("concat", [STRING, STRING], STRING, lambda a, b: as_str(a) + as_str(b)),
         function("++", [STRING, STRING], STRING, lambda a, b: as_str(a) + as_str(b), infix=True),
         function("equal", [A, A], BOOLEAN, equal),

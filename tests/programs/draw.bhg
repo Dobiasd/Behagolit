@@ -1,0 +1,30 @@
+# Tic-tac-toe (the example) with a game that ends in a draw.
+
+main:None ! Input, Output = "123456789" characters play "X"
+
+play:None ! Input, Output board:List[String] _ player:String =
+    board show
+    printLine (player ++ ", your move:")
+    readLine |> move
+    move:None ! Input, Output cell:String =
+        ifElse (board isFree cell) (board replaceAt (strToInt cell - 1) player |> next)
+            (printLine "That's not possible." ; board play player)
+    next:None ! Input, Output newBoard:List[String] =
+        ifElse (newBoard wins player) (newBoard show ; printLine (player ++ " wins!"))
+            (ifElse (newBoard isFull) (newBoard show ; printLine "It's a draw.")
+                (newBoard play (player other)))
+
+show:None ! Output board:List[String] _ = [0, 3, 6] forEach \row -> board drop row take 3 joinedWith " " |> printLine
+
+isFree:Boolean board:List[String] _ cell:String = "123456789" characters contains cell && board contains cell
+
+isFull:Boolean board:List[String] _ = board all \cell -> cell == "X" || cell == "O"
+
+wins:Boolean board:List[String] _ player:String = winningLines any \line -> line all \i -> board at i == player
+
+winningLines:List[List[Integer]] = [
+    [0, 1, 2], [3, 4, 5], [6, 7, 8],
+    [0, 3, 6], [1, 4, 7], [2, 5, 8],
+    [0, 4, 8], [2, 4, 6]]
+
+other:String player:String _ = ifElse (player == "X") "O" "X"
