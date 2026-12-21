@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Dict, Optional, TextIO, TypeVar
 
 from . import built_ins
+from .data_types import type_definitions
 from .checking import Environment as TypeEnvironment, Entry, check_program, check_expression, entries
 from .errors import BehagolitError
 from .evaluating import Environment, with_definitions, evaluate
@@ -50,6 +51,13 @@ def load(source: str, scope: Scope, type_env: TypeEnvironment, known_types: Type
     definitions, types = parse(source, lex(source), scope)
     for name in types.keys() & known_types.keys():
         raise BehagolitError(f"The type `{name}` is already defined in the prelude.", types[name].line)
+    # Other names of the prelude can be defined again, but not the ones that come with its types.
+    for known in known_types.values():
+        for name in type_definitions(known).keys() & definitions.keys():
+            line = definitions[name].line or next(
+                (t.line for t in types.values() if name in type_definitions(t)), None)
+            raise BehagolitError(f"`{name}` comes with the type `{known.name}` of the prelude, "
+                                 f"so it can't be defined again.", line)
     all_types = known_types | types
     checked = check_program(definitions, all_types, type_env)
     return Program(definitions, all_types, Scope(shape_of(definitions), scope), checked, prelude_definitions)

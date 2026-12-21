@@ -59,7 +59,9 @@ Point := Point x:Integer y:Integer
 Maybe[a] := Nothing | Just value:a
 ```
 
-Constructors are prefix functions (`Circle 2`), or constants if they have no fields (`Nothing`). Every type `T` gets
+The constructors can also go on indented lines, each starting with `|`. Constructors are prefix functions
+(`Circle 2`), or constants if they have no fields (`Nothing`). A program can define names of the prelude again (its
+own `sum`, for example), but not its types and their constructors (`List`, `Empty`, `Node`). Every type `T` gets
 `T.match`, which takes one branch per constructor, in the order of the declaration. A branch is a function of the
 constructor's fields, or just a value for a constructor without fields:
 
@@ -80,10 +82,20 @@ two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Funct
 The type checker rejects undeclared effects, and a function with an effect can't be passed where a pure function is
 expected. Creating a lambda, a section or a partial application has no effect; calling it later does.
 
-`a ; b` evaluates `a`, then `b`:
+`a ; b` evaluates `a`, then `b`. A body can also go on over indented lines (before the sub-definitions), where each
+line is such a step, unless it starts with a name that is missing its left argument (or with `|>`); then it continues
+the previous line:
 
 ```
-main:None ! Input, Output = printLine "Your name?" ; readLine |> greet
+main:None ! Input, Output =
+    printLine "Your name?"
+    readLine |> greet
+    printLine "Numbers, please:"
+    readLines
+    map strToInt
+    sum
+    |> intToStr
+    |> printLine
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 ```
 

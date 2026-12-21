@@ -65,5 +65,7 @@ def match_definition(td: TypeDefinition) -> Definition:
     name = f"{td.name}.match"
     if not names:
         raise BehagolitError(f"`{td.name}` needs at least one constructor.")
-    return Definition(name, [Parameter("value", td.type), *branches], result, frozenset({effect}), None,
+    # The branches that are functions are called by the match, so their effects are its effects.
+    effects = frozenset({effect}) if any(c.fields for c in td.constructors) else frozenset()
+    return Definition(name, [Parameter("value", td.type), *branches], result, effects, None,
                       Shape(1, len(branches)), impl=match, lazy=True)

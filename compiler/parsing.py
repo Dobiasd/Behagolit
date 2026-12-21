@@ -166,8 +166,14 @@ class ExpressionParser(TokenReader):
     right operand, up to the next operator that does not bind tighter. See Ubiquefix.md for the rules.
     """
 
-    def __init__(self, tokens: List[Token], lines: List[str]) -> None:
+    def __init__(self, tokens: List[Token], lines: List[str], carried: Optional[Expression] = None) -> None:
         super().__init__(tokens, lines)
+        # The expression of the previous line, if this line continues it.
+        self.carried = carried
+
+    def source(self, start: int) -> str:
+        text = super().source(start)
+        return f"{self.carried.source} {text}" if start == 0 and self.carried is not None else text
 
     def at_end(self) -> bool:
         return self.peek() is None or self.at(RightParenthesis)
@@ -177,11 +183,17 @@ class ExpressionParser(TokenReader):
             raise self.error(f"Unexpected {describe_token(self.tokens[self.pos])}.")
 
     def full_expression(self, scope: Scope) -> Expression:
-        """The whole body of a definition, a lambda, or the content of parentheses. If it starts with a name that is
-        missing its left argument, it's a section: a function of that argument."""
+        """The body of a lambda, or the content of parentheses. If it starts with a name that is missing its left
+        argument, it's a section: a function of that argument."""
         start = self.pos
         section = [False]
-        parts = [self.expression(0, scope, section)]
+        result = self.sequence(scope, section)
+        return wrap_section(result, section[0], self.position(start), self.source(start))
+
+    def sequence(self, scope: Scope, section: Optional[List[bool]], left: Optional[Expression] = None) -> Expression:
+        """Steps separated by `;`. If `left` is given, the first step continues it."""
+        start = self.pos
+        parts = [self.expression(0, scope, section, left)]
         while self.at(SequenceToken):
             self.next()
             if self.at_end():
@@ -190,15 +202,22 @@ class ExpressionParser(TokenReader):
         result = parts[-1]
         for part in reversed(parts[:-1]):
             result = Sequence(part, result, position=part.position, source=self.source(start))
-        if section[0]:
-            result = Lambda((Parameter(SECTION_PARAMETER),), result, position=self.position(start),
-                            source=self.source(start))
         return result
 
-    def expression(self, min_level: int, scope: Scope, section: Optional[List[bool]]) -> Expression:
-        """Operators with a level of at most `min_level` end the expression (they belong to an outer one)."""
+    def continues(self, scope: Scope) -> bool:
+        """Whether a line starts with a name that is missing its left argument, or with `|>`."""
+        token = self.peek()
+        if isinstance(token, Pipe):
+            return True
+        return isinstance(token, Name) and self.lookup(token, scope).left == 1
+
+    def expression(self, min_level: int, scope: Scope, section: Optional[List[bool]],
+                   left: Optional[Expression] = None) -> Expression:
+        """Operators with a level of at most `min_level` end the expression (they belong to an outer one).
+        If `left` is given, the expression continues it."""
         start = self.pos
-        left = self.nud(scope, section)
+        if left is None:
+            left = self.nud(scope, section)
         while not self.at_end() and not self.at(SequenceToken):
             token = self.peek()
             if isinstance(token, Pipe):
@@ -345,11 +364,37 @@ def check_parameter_name(name: str, error: Callable[[str], ParseException]) -> N
         raise error(f"Parameter names start with a lowercase letter: `{name}`.")
 
 
+def wrap_section(exp: Expression, is_section: bool, position: Tuple[int, int], source: str) -> Expression:
+    if not is_section:
+        return exp
+    return Lambda((Parameter(SECTION_PARAMETER),), exp, position=position, source=source)
+
+
+def parse_body(body: List[List[Token]], scope: Scope, lines: List[str]) -> Expression:
+    """The lines of a body. Each line is a step, like after a `;`, unless it starts with a name that is missing its
+    left argument (or with `|>`): then it continues the previous line, which is that argument."""
+    section = [False]
+    steps: List[Expression] = []
+    for index, tokens in enumerate(body):
+        parser = ExpressionParser(tokens, lines)
+        if index > 0 and parser.continues(scope):
+            parser = ExpressionParser(tokens, lines, steps[-1])
+            steps[-1] = parser.sequence(scope, None, steps[-1])
+        else:
+            steps.append(parser.sequence(scope, section if index == 0 else None))
+        parser.finish()
+    result = steps[-1]
+    for step in reversed(steps[:-1]):
+        result = Sequence(step, result, position=step.position, source=f"{step.source} ; {result.source}")
+    first = body[0][0]
+    return wrap_section(result, section[0], (first.line, first.column), result.source)
+
+
 @dataclass
 class Header:
-    """A definition before its body is parsed."""
+    """A definition before its body is parsed. The body can have several lines."""
     definition: Definition
-    body: List[Token]
+    body: List[List[Token]]
     where: List[Header] = field(default_factory=list)
 
 
@@ -379,13 +424,24 @@ class Parser(TokenReader):
                 params.append(Parameter(param_name, param_type, param_shape,
                                         position=(token.line, token.column) if token else None))
         self.expect(Assignment, "=")
-        body_start = self.pos
-        while not self.at(LineEnd):
+        first_line = self.line_tokens()
+        body = [first_line] if first_line else []
+        sub_headers: List[Header] = []
+        if self.at(ScopeOpen):
             self.next()
-        body = self.tokens[body_start:self.pos]
+            # The indented block has more lines of the body, then the sub-definitions.
+            while not self.at(ScopeClose):
+                if self.at(Name) and isinstance(self.peek(1), Colon):
+                    sub_headers.append(self.header())
+                elif sub_headers:
+                    raise self.error("The lines of a body must come before the sub-definitions.")
+                elif self.at(ScopeOpen):
+                    raise self.error("A line of a body can't be indented further.")
+                else:
+                    body.append(self.line_tokens())
+            self.expect(ScopeClose, "the end of the indented block")
         if not body:
-            raise self.error(f"Expected the body of `{name}`.")
-        self.next()
+            raise ParseException(f"Expected the body of `{name}`.", line)
         if hole is not None and hole > 1:
             raise ParseException(f"Only one parameter can be on the left of the _ in `{name}`.", line)
         if hole is not None and not params:
@@ -399,19 +455,16 @@ class Parser(TokenReader):
         if is_operator(name) and shape != Shape(1, 1):
             raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.", line)
         definition = Definition(name, params, result_type, effects, None, shape, line=line)
-        return Header(definition, body, self.sub_headers())
+        return Header(definition, body, sub_headers)
 
-    def sub_headers(self) -> List[Header]:
-        if not self.at(ScopeOpen):
-            return []
+    def line_tokens(self) -> List[Token]:
+        """The tokens up to the end of the line."""
+        start = self.pos
+        while not self.at(LineEnd):
+            self.next()
+        tokens = self.tokens[start:self.pos]
         self.next()
-        headers: List[Header] = []
-        self.skip_line_ends()
-        while not self.at(ScopeClose):
-            headers.append(self.header())
-            self.skip_line_ends()
-        self.expect(ScopeClose, "the end of the indented block")
-        return headers
+        return tokens
 
     def type_definition(self) -> TypeDefinition:
         """`Name[a, b] := Constructor field:Type ... | Constructor ...`"""
@@ -428,11 +481,34 @@ class Parser(TokenReader):
                 params.append(self.expect(Name, "a type variable").value)
             self.expect(RightBracket, "]")
         self.expect(ColonEqual, ":=")
-        constructors = [self.constructor()]
-        while self.at(VerticalBar):
+        # The constructors can also be on indented lines, each starting with `|`.
+        in_block = self.at(LineEnd) and isinstance(self.peek(1), ScopeOpen)
+        if in_block:
             self.next()
-            constructors.append(self.constructor())
-        self.expect(LineEnd, "| or the end of the line")
+            self.next()
+            if self.at(VerticalBar):
+                self.next()
+        constructors = [self.constructor()]
+        while True:
+            if self.at(VerticalBar):
+                self.next()
+                constructors.append(self.constructor())
+            elif in_block:
+                self.expect(LineEnd, "| or the end of the line")
+                if self.at(ScopeClose):
+                    self.next()
+                    break
+                if not self.at(VerticalBar):
+                    raise self.error("Expected | at the start of the line.")
+            elif self.at(LineEnd) and isinstance(self.peek(1), ScopeOpen):
+                self.next()
+                self.next()
+                in_block = True
+                if not self.at(VerticalBar):
+                    raise self.error("Expected | at the start of the line.")
+            else:
+                self.expect(LineEnd, "| or the end of the line")
+                break
         return TypeDefinition(name, params, constructors, name_token.line)
 
     def constructor(self) -> Constructor:
@@ -491,10 +567,8 @@ def parse_bodies(headers: List[Header], scope: Scope, lines: List[str]) -> Dict[
         inner = Scope(param_shapes, scope)
         definition.where = parse_bodies(header.where, Scope(shape_of(
             {h.definition.name: h.definition for h in header.where}), inner), lines)
-        parser = ExpressionParser(header.body, lines)
         try:
-            definition.body = parser.full_expression(Scope(shape_of(definition.where), inner))
-            parser.finish()
+            definition.body = parse_body(header.body, Scope(shape_of(definition.where), inner), lines)
         except ParseException as e:
             e.locate(definition.line, definition.name)
             raise

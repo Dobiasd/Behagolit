@@ -129,7 +129,22 @@ An expression is read from left to right:
 6. **`;`** separates the steps of a sequence (`printLine "a" ; printLine "b"`) and binds loosest of all.
 7. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis or the end of the line,
    including any `;`. So `numbers map \x -> x * 2` works without parentheses, but `numbers map (\x -> x * 2) sum`
-   needs them, and so does `(xs forEach \x -> printLine x) ; printLine "done"` if `done` is to be printed once.
+   needs them.
+8. **Lines**: a body can go on over indented lines (before the sub-definitions). Each line is a step, like after a
+   `;`, unless it starts with a name that is missing its left argument, or with `|>`: then it continues the previous
+   line, whose whole expression is that argument. A line ends a lambda.
+
+```
+main:None ! Output =
+    printLine "Squares:"
+    numbers forEach \x -> printLine (intToStr (x * x))
+    printLine "Their sum:"
+    numbers
+    map square
+    sum
+    |> intToStr
+    |> printLine
+```
 
 `(name)` is the function itself, whatever its shape: `(+) 1 2` is `3`, and `(plus2) |> f` passes `plus2` to `f`
 (without the parentheses, `plus2 |> f` would be a section).
@@ -211,7 +226,10 @@ have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 
   `sumOfSquares:(List[Integer] _ -> Integer) = map square sum`. A forgotten left argument still fails type checking,
   and the error says why the expression became a function.
 - Lambdas extend as far as possible, like in Haskell, so the common case (a lambda as the last argument, e.g., a
-  branch of `.match`) needs no parentheses.
+  branch of `.match`) needs no parentheses. Several steps go on several lines instead of after a `;`, which also
+  ends the lambda.
+- A line that starts with a name that is missing its left argument continues the previous line, the same way as a
+  section takes the value on its left. So a long pipeline can have one step per line, without a pipe operator.
 
 ### Is it good?
 

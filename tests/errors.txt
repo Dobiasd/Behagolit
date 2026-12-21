@@ -104,6 +104,14 @@ Point:Integer = 1
 List := Foo
 --> error: line 1: The type `List` is already defined in the prelude.
 
+### a constructor of the prelude
+Tree := Leaf | Node left:Tree right:Tree
+--> error: line 1: `Node` comes with the type `List` of the prelude, so it can't be defined again.
+
+### a function named like a constructor of the prelude
+Empty:Integer = 0
+--> error: line 1: `Empty` comes with the type `List` of the prelude, so it can't be defined again.
+
 ### a lowercase constructor
 Color := red | Green
 --> error: line 1, column 10: Constructor names start with an uppercase letter: `red`.
@@ -111,6 +119,25 @@ Color := red | Green
 ### a type variable that is not declared
 Box := Box content:a
 --> error: line 1: Unknown type variable `a` in `Box`. Declare it like `Box[a]`.
+
+### a body line after the sub-definitions
+main:None ! Output =
+    printLine "a"
+    x:Integer = 1
+    printLine "b"
+--> error: line 4, column 5: The lines of a body must come before the sub-definitions.
+
+### a body line indented further
+main:None ! Output =
+    printLine "a"
+        printLine "b"
+--> error: line 3: A line of a body can't be indented further.
+
+### a constructor line without |
+Color :=
+    Red
+    Green
+--> error: line 3, column 5: Expected | at the start of the line.
 
 ### indentation
 x:Integer = 1

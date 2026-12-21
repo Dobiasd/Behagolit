@@ -1,0 +1,25 @@
+# A body can go on over indented lines. Each line is a step, like after a `;`,
+# unless it starts with a name that is missing its left argument (or with `|>`): then it continues the previous line.
+
+Shape :=
+    | Circle radius:Integer
+    | Rectangle width:Integer height:Integer
+
+sumOfSquares:(List[Integer] _ -> Integer) =
+    map \x -> x * x
+    sum
+
+main:None ! Output =
+    greet "Ada"
+    1 upTo 2 forEach \x -> printLine (intToStr x)
+    printLine "done"
+    1 upTo 4
+    map (* 2)
+    filter (> 2)
+    sum
+    + 1
+    |> intToStr
+    |> printLine
+    1 upTo 3 sumOfSquares |> intToStr |> printLine
+    Rectangle 2 3 Shape.match (\r -> "circle") (\w h -> intToStr (w * h)) |> printLine
+    greet:None ! Output name:String = "Hello, " ++ name |> printLine
