@@ -57,6 +57,7 @@ numbers fold (\sum x -> sum + shout x) 0  =>  Integer ! Output
 Circle 2 Shape.match (\r -> 3 * r * r) (\w h -> w * h)  =>  Integer
 Circle 2 Shape.match (\r -> printLine "circle") (\w h -> none)  =>  None ! Output
 Just 3 Maybe.match 0 (\x -> x + 1)  =>  Integer
+numbers List.match (printLine "empty") \x rest -> none  =>  None ! Output
 Just 3 Maybe.match "nothing" (\x -> x + 1)  =>  error: line 1, column 31: Argument `\x -> x + 1` of type (Integer -> Integer) does not fit parameter of type (Integer -> String) of `Maybe.match`.
 Point.x (Point 1 2)  =>  Integer
 Nothing  =>  Maybe[?]

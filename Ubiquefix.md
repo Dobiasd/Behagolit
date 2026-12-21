@@ -126,9 +126,10 @@ An expression is read from left to right:
 5. **The pipe** `x |> f a b` is `f x a b`: `x` becomes the first argument of `f`, whatever `f`'s shape. It binds
    looser than all operators: `1 + 2 |> square` is `square (1 + 2)`. It's mainly for prefix functions:
    `numbers sum |> intToStr |> printLine`.
-6. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis or the end of the line.
-   So `numbers map \x -> x * 2` works without parentheses, but `numbers map (\x -> x * 2) sum` needs them.
-7. **`;`** separates the steps of a sequence (`printLine "a" ; printLine "b"`) and binds loosest of all.
+6. **`;`** separates the steps of a sequence (`printLine "a" ; printLine "b"`) and binds loosest of all.
+7. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis or the end of the line,
+   including any `;`. So `numbers map \x -> x * 2` works without parentheses, but `numbers map (\x -> x * 2) sum`
+   needs them, and so does `(xs forEach \x -> printLine x) ; printLine "done"` if `done` is to be printed once.
 
 `(name)` is the function itself, whatever its shape: `(+) 1 2` is `3`, and `(plus2) |> f` passes `plus2` to `f`
 (without the parentheses, `plus2 |> f` would be a section).

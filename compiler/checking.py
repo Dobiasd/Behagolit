@@ -24,13 +24,16 @@ class TypeContext:
         self.bindings: Dict[str, Type] = {}
         # Flexible effect variables only grow: each one is bound to the effects passed in so far.
         self.effect_bindings: Dict[str, Effects] = {}
+        # A flexible effect variable that was accepted where only some effects are allowed must not grow beyond them.
+        self.effect_bounds: Dict[str, Effects] = {}
         self.counter = 0
 
-    def snapshot(self) -> Tuple[Dict[str, Type], Dict[str, Effects]]:
-        return dict(self.bindings), dict(self.effect_bindings)
+    def snapshot(self) -> Tuple[Dict[str, Type], Dict[str, Effects], Dict[str, Effects]]:
+        return dict(self.bindings), dict(self.effect_bindings), dict(self.effect_bounds)
 
-    def restore(self, snapshot: Tuple[Dict[str, Type], Dict[str, Effects]]) -> None:
-        self.bindings, self.effect_bindings = dict(snapshot[0]), dict(snapshot[1])
+    def restore(self, snapshot: Tuple[Dict[str, Type], Dict[str, Effects], Dict[str, Effects]]) -> None:
+        self.bindings, self.effect_bindings, self.effect_bounds = \
+            dict(snapshot[0]), dict(snapshot[1]), dict(snapshot[2])
 
     def fresh(self) -> TypeVariable:
         self.counter += 1
@@ -83,13 +86,21 @@ class TypeContext:
     def fits_effects(self, actual: Effects, expected: Effects) -> bool:
         """`actual` effects are allowed where `expected` ones are, maybe by growing a flexible variable of
         `expected`."""
+        expected_open = sorted(e for e in self.resolve_effects(expected, keep_open=True) if is_flexible(e))
+        if not expected_open:
+            # The open variables of `actual` may grow later, but only within what's expected.
+            bound = self.resolve_effects(expected)
+            for variable in self.resolve_effects(actual, keep_open=True):
+                if is_flexible(variable):
+                    self.effect_bounds[variable] = self.effect_bounds.get(variable, bound) & bound
         missing = self.resolve_effects(actual) - self.resolve_effects(expected)
         if not missing:
             return True
-        open_variables = sorted(e for e in self.resolve_effects(expected, keep_open=True) if is_flexible(e))
-        if not open_variables:
+        if not expected_open:
             return False
-        variable = open_variables[0]
+        variable = expected_open[0]
+        if variable in self.effect_bounds and not missing <= self.effect_bounds[variable]:
+            return False
         self.effect_bindings[variable] = self.effect_bindings.get(variable, frozenset()) | missing
         return True
 

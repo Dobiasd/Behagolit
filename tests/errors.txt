@@ -31,6 +31,20 @@ main:Integer = apply shout 1
 printAll:(List[String] -> None) = forEach printLine
 --> error: line 1, column 35, in `printAll`: `printAll` should be (List[String] -> None), but `forEach printLine` is (List[String] -> None ! Output).
 
+### an effectful constant in a pure definition
+x:String = readLine
+--> error: line 1, in `x`: `x` has the effect Input, but does not declare it. Write `! Input` after its type.
+
+### an effectful function in a field, called later
+Box[a] := Box content:a
+main:None = Box.content (Box printLine) "x"
+--> error: line 2, in `main`: `main` has the effect Output, but does not declare it. Write `! Output` after its type.
+
+### a function whose effects are not known yet, passed where a pure one is expected
+pureConsumer:None g:(String -> None) = g "y"
+main:None ! Output = (\f -> (\u -> f "x") ; pureConsumer f) printLine
+--> error: line 2, column 61, in `main`: Argument `printLine` of type (String -> None ! Output) does not fit parameter of type (String -> None) of `\f -> (\u -> f "x") ; pureConsumer f`.
+
 ### an effect variable that doesn't belong to a parameter
 f:Integer ! e x:Integer = x
 --> error: line 1, in `f`: The effect variable `e` must stand for the effects of a parameter, like `e` in `f:(a -> b ! e)`.
