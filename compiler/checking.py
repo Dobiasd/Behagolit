@@ -244,12 +244,14 @@ class Checker:
         for sub_definition in definition.where.values():
             self.check_definition(sub_definition, local, rigid)
         context = TypeContext()
-        body_type, effects = ExpressionChecker(self, context).infer(definition.body, local, definition.result_type)
+        expression_checker = ExpressionChecker(self, context)
+        body_type, effects = expression_checker.infer(definition.body, local, definition.result_type)
         if not context.fits(body_type, definition.result_type):
             message = f"`{definition.name}` should be {type_to_str(definition.result_type)}, " \
                       f"but `{definition.body.source}` is {context.show(body_type)}."
             raise error_at(message + section_explanation(definition.body, definition.result_type),
                            definition.body.position)
+        expression_checker.check_steps()
         undeclared = context.resolve_effects(effects) - definition.effects
         if undeclared:
             shown = ", ".join(sorted(undeclared))
@@ -275,6 +277,15 @@ class ExpressionChecker:
     def __init__(self, checker: Checker, context: TypeContext) -> None:
         self.checker = checker
         self.context = context
+        # The steps of sequences whose values are not used, to check that they have effects.
+        self.steps: List[Tuple[Expression, Effects]] = []
+
+    def check_steps(self) -> None:
+        """A step without effects whose value is not used does nothing, so it's a mistake. (This is checked at the
+        end, when the effect variables are known.)"""
+        for step, effects in self.steps:
+            if not self.context.resolve_effects(effects):
+                raise error_at(f"The value of `{step.source}` is not used, and it has no effects.", step.position)
 
     def infer(self, exp: Expression, env: Environment, hint: Optional[Type] = None) -> Tuple[Type, Effects]:
         """The type of an expression and the effects of evaluating it.
@@ -292,6 +303,7 @@ class ExpressionChecker:
             return self.infer_lambda(exp, env, hint)
         if isinstance(exp, Sequence):
             _, first_effects = self.infer(exp.first, env)
+            self.steps.append((exp.first, first_effects))
             t, second_effects = self.infer(exp.second, env, hint)
             return t, first_effects | second_effects
         if isinstance(exp, Call):
@@ -373,7 +385,9 @@ def check_program(definitions: Dict[str, Definition], types: TypeDefinitions, en
 
 def check_expression(exp: Expression, types: TypeDefinitions, env: Environment) -> Tuple[str, Effects]:
     context = TypeContext()
-    t, effects = ExpressionChecker(Checker(types), context).infer(exp, env)
+    expression_checker = ExpressionChecker(Checker(types), context)
+    t, effects = expression_checker.infer(exp, env)
+    expression_checker.check_steps()
     return context.show(t), context.resolve_effects(effects)
 
 

@@ -7,5 +7,13 @@ compose:(a -> c) f:(a -> b) _ g:(b -> c) = \x -> g (f x)
 applyInfix:Integer f:(Integer _ Integer -> Integer) = 40 f 2
 plus2:Integer a:Integer _ b:Integer = a + b
 
-main:None ! Output = results map intToStr joinedWith " " |> printLine
-    results:List[Integer] = Node (adder 40 2) (Node (twice (+ 3) 1) (Node ((+ 1) |> compose (* 10) |> twice 0) (Node (2 ^ 10) (Node (applyInfix plus2) (Node (3 (^ 2)) (Node (1 upTo 3 map (adder 10) sum) (Node ((\x y -> x - y) 10 3) Empty)))))))
+main:None ! Output =
+    adder 40 2 |> show
+    twice (+ 3) 1 |> show
+    (+ 1) |> compose (* 10) |> twice 0 |> show
+    2 ^ 10 |> show
+    applyInfix plus2 |> show
+    3 (^ 2) |> show
+    1 upTo 3 map (adder 10) sum |> show
+    (\x y -> x - y) 10 3 |> show
+    show:None ! Output n:Integer = printLine (intToStr n)

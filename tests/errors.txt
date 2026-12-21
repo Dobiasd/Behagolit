@@ -27,6 +27,14 @@ shout:Integer ! Output x:Integer = printLine "!" ; x
 main:Integer = apply shout 1
 --> error: line 3, column 22, in `main`: Argument `shout` of type (Integer -> Integer ! Output) does not fit parameter of type (Integer -> Integer) of `apply`.
 
+### a step whose value is not used, and that has no effects
+numbers:List[Integer] = 1 upTo 3
+main:None ! Output =
+    printLine "a"
+    numbers map \x -> x * x
+    printLine "b"
+--> error: line 4, column 5, in `main`: The value of `numbers map \x -> x * x` is not used, and it has no effects.
+
 ### a section keeps the effects of the function it gets
 printAll:(List[String] -> None) = forEach printLine
 --> error: line 1, column 35, in `printAll`: `printAll` should be (List[String] -> None), but `forEach printLine` is (List[String] -> None ! Output).
@@ -42,8 +50,8 @@ main:None = Box.content (Box printLine) "x"
 
 ### a function whose effects are not known yet, passed where a pure one is expected
 pureConsumer:None g:(String -> None) = g "y"
-main:None ! Output = (\f -> (\u -> f "x") ; pureConsumer f) printLine
---> error: line 2, column 61, in `main`: Argument `printLine` of type (String -> None ! Output) does not fit parameter of type (String -> None) of `\f -> (\u -> f "x") ; pureConsumer f`.
+main:None ! Output = (\f -> f "x" ; pureConsumer f) printLine
+--> error: line 2, column 53, in `main`: Argument `printLine` of type (String -> None ! Output) does not fit parameter of type (String -> None) of `\f -> f "x" ; pureConsumer f`.
 
 ### an effect variable that doesn't belong to a parameter
 f:Integer ! e x:Integer = x

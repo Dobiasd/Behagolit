@@ -16,4 +16,9 @@ orElse:a maybe:Maybe[a] _ fallback:a = maybe Maybe.match fallback \x -> x
 
 shapes:List[Shape] = Node (Circle (Point 0 0) 2) (Node (Rectangle (Point 1 2) 3 4) (Node Dot Empty))
 
-main:None ! Output = shapes map describe forEach printLine ; shapes map area sum |> intToStr |> printLine ; 1 upTo 3 safeHead orElse 0 |> intToStr |> printLine ; Empty safeHead orElse 0 |> intToStr |> printLine ; printLine (ifElse (Point 1 2 == Point 1 2) "equal" "different")
+main:None ! Output =
+    shapes map describe forEach printLine
+    shapes map area sum |> intToStr |> printLine
+    1 upTo 3 safeHead orElse 0 |> intToStr |> printLine
+    Empty safeHead orElse 0 |> intToStr |> printLine
+    printLine (ifElse (Point 1 2 == Point 1 2) "equal" "different")

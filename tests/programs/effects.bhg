@@ -1,10 +1,17 @@
 # Evaluation is strict: arguments are evaluated from left to right, so effects happen in the order they are written.
 # Only `ifElse`, `&&`, `||` and `.match` evaluate just the arguments they need.
-# A lambda extends to the end of the line (or the closing parenthesis), also over `;`.
+# A lambda extends to the end of the line (or the closing parenthesis), also over `;`, but not to the next line.
 
 shout:Integer ! Output x:Integer = printLine ("shout " ++ intToStr x) ; x
 
-main:None ! Output = lazyBuiltIns ; 1 upTo 3 map shout sum |> intToStr |> printLine ; ifElse true (printLine "then") (printLine "else") ; printLine (ifElse (false && (printLine "never" ; true)) "and" "short-circuit") ; (1 upTo 2 forEach \x -> printLine (intToStr x)) ; printLine "done" ; 1 upTo 2 forEach \x -> printLine (intToStr x) ; printLine "inside the lambda"
+main:None ! Output =
+    lazyBuiltIns
+    1 upTo 3 map shout sum |> intToStr |> printLine
+    ifElse true (printLine "then") (printLine "else")
+    printLine (ifElse (false && (printLine "never" ; true)) "and" "short-circuit")
+    1 upTo 2 forEach \x -> printLine (intToStr x)
+    printLine "done"
+    1 upTo 2 forEach \x -> printLine (intToStr x) ; printLine "inside the lambda"
 
 # A lazy built-in is lazy whenever it gets all its arguments at once, also as a parameter.
 # Its partial application gets its remaining arguments evaluated, like any function.
@@ -13,4 +20,6 @@ choose:None ! Output f:(Boolean, None, None -> None) = f true (printLine "chosen
 eager:None ! Output = alwaysTrue (printLine "eager 1") (printLine "eager 2")
     alwaysTrue:(None, None -> None) = ifElse true
 
-lazyBuiltIns:None ! Output = choose (ifElse) ; eager
+lazyBuiltIns:None ! Output =
+    choose (ifElse)
+    eager

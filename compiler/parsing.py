@@ -344,11 +344,13 @@ class ExpressionParser(TokenReader):
         return self.call(atom, [value], start)
 
     def call(self, function: Expression, args: List[Expression], start: int) -> Expression:
+        # A call starts where its first part starts, e.g., at `xs` in `xs map f`.
+        positions = [p for p in [function.position] + [a.position for a in args] if p is not None]
+        position = min(positions) if positions else None
         # `(f a) b` is the same as `f a b`, because functions are curried.
         if isinstance(function, Call):
-            return Call(function.function, (*function.args, *args), position=function.position,
-                        source=self.source(start))
-        return Call(function, tuple(args), position=function.position, source=self.source(start))
+            return Call(function.function, (*function.args, *args), position=position, source=self.source(start))
+        return Call(function, tuple(args), position=position, source=self.source(start))
 
     def lookup(self, token: Name, scope: Scope) -> Shape:
         shape = scope.lookup(token.value)

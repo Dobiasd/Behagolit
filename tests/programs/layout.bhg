@@ -7,7 +7,9 @@ f:Integer x:Integer = x + y
 
 g:Integer y:Integer = f 10
 
-main:None ! Output = printLine (intToStr (g 5)) ; printLine (intToStr outer)
+main:None ! Output =
+    printLine (intToStr (g 5))
+    printLine (intToStr outer)
     outer:Integer = inner * 2
 
     # A comment between sub-definitions.

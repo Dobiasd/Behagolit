@@ -230,6 +230,8 @@ have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 
   ends the lambda.
 - A line that starts with a name that is missing its left argument continues the previous line, the same way as a
   section takes the value on its left. So a long pipeline can have one step per line, without a pipe operator.
+  A step whose value is not used must have effects; otherwise, it's an error, so a line that was meant to continue
+  the previous one, but doesn't, is not silently ignored.
 
 ### Is it good?
 

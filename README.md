@@ -99,6 +99,9 @@ main:None ! Input, Output =
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 ```
 
+The value of a step (except the last one) is not used, so a step without effects would do nothing. That's an error,
+so a line that was meant to continue the previous one can't be silently ignored.
+
 A definition without parameters is evaluated when it's first used. A pure one keeps its value (once per call of the
 function it's defined in, for sub-definitions); one with effects runs again at each use, so
 `line:String ! Input = readLine` reads a new line each time. `readLines` reads all remaining lines into a list:

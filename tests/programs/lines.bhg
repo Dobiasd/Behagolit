@@ -5,6 +5,10 @@ Shape :=
     | Circle radius:Integer
     | Rectangle width:Integer height:Integer
 
+# The first constructors can be on the line of the `:=`.
+Color := Red | Green
+    | Blue
+
 sumOfSquares:(List[Integer] _ -> Integer) =
     map \x -> x * x
     sum
@@ -22,4 +26,10 @@ main:None ! Output =
     |> printLine
     1 upTo 3 sumOfSquares |> intToStr |> printLine
     Rectangle 2 3 Shape.match (\r -> "circle") (\w h -> intToStr (w * h)) |> printLine
+    printLine (Blue Color.match "red" "green" "blue")
+    printLine (intToStr nine)
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
+
+# A body can start on the line of the `=`. A continuing line takes the whole previous line: (1 + 2) * 3.
+nine:Integer = 1 + 2
+    * 3
