@@ -1,0 +1,19 @@
+# Own types: a struct (one constructor) and a union (several constructors), matched with `.match`.
+
+Point := Point x:Integer y:Integer
+Shape := Circle center:Point radius:Integer | Rectangle corner:Point width:Integer height:Integer | Dot
+Maybe[a] := Nothing | Just value:a
+
+area:Integer shape:Shape _ = shape Shape.match (\center r -> 3 * r * r) (\corner w h -> w * h) 0
+
+describe:String shape:Shape _ = shape Shape.match (\c r -> "circle at " ++ (c showPoint)) (\c w h -> "rectangle at " ++ (c showPoint)) "dot"
+
+showPoint:String p:Point _ = "(" ++ intToStr (Point.x p) ++ ", " ++ intToStr (Point.y p) ++ ")"
+
+safeHead:Maybe[a] xs:List[a] _ = xs List.match Nothing \x rest -> Just x
+
+orElse:a maybe:Maybe[a] _ fallback:a = maybe Maybe.match fallback \x -> x
+
+shapes:List[Shape] = Node (Circle (Point 0 0) 2) (Node (Rectangle (Point 1 2) 3 4) (Node Dot Empty))
+
+main:None ! Output = shapes map describe forEach printLine ; shapes map area sum |> intToStr |> printLine ; 1 upTo 3 safeHead orElse 0 |> intToStr |> printLine ; Empty safeHead orElse 0 |> intToStr |> printLine ; printLine (ifElse (Point 1 2 == Point 1 2) "equal" "different")

@@ -1,0 +1,4 @@
+# An effectful constant runs at each use: `line` reads a new line each time.
+
+main:None ! Input, Output = line ++ " and " ++ line |> printLine ; readLines map strToInt sum |> intToStr |> printLine
+    line:String ! Input = readLine

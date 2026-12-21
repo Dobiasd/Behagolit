@@ -1,7 +1,3 @@
-from .lexing import lex as lex
-from .parsing import parse as parse
-from .running import run_source as run_source
-
 name = "Behagolit"
 
 __author__ = "Tobias Hermann"

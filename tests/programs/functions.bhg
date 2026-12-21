@@ -1,0 +1,11 @@
+# Lambdas, sections, partial application, currying, and functions as values.
+
+adder:(Integer -> Integer) x:Integer = \y -> x + y
+twice:a f:(a -> a) x:a = f (f x)
+compose:(a -> c) f:(a -> b) _ g:(b -> c) = \x -> g (f x)
+^:Integer base:Integer _ exponent:Integer = ifElse (exponent < 1) 1 (base * (base ^ (exponent - 1)))
+applyInfix:Integer f:(Integer _ Integer -> Integer) = 40 f 2
+plus2:Integer a:Integer _ b:Integer = a + b
+
+main:None ! Output = results map intToStr joinedWith " " |> printLine
+    results:List[Integer] = Node (adder 40 2) (Node (twice (+ 3) 1) (Node ((+ 1) |> compose (* 10) |> twice 0) (Node (2 ^ 10) (Node (applyInfix plus2) (Node (3 (^ 2)) (Node (1 upTo 3 map (adder 10) sum) (Node ((\x y -> x - y) 10 3) Empty)))))))

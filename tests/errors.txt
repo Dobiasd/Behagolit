@@ -1,0 +1,142 @@
+# Programs that fail, with the expected error after `-->`. `<--` gives the input, with `\n` for line ends.
+
+### the type of a definition
+x:Integer = "a"
+--> error: line 1, column 13, in `x`: `x` should be Integer, but `"a"` is String.
+
+### an argument of the wrong type
+f:Integer x:Integer = x
+main:Integer = f "a"
+--> error: line 2, column 18, in `main`: Argument `"a"` of type String does not fit parameter of type Integer of `f`.
+
+### a section where a value is expected
+x:Integer = * 2 + 1
+--> error: line 1, column 13, in `x`: `x` should be Integer, but `* 2 + 1` is (Integer -> Integer). (It starts with `*`, which is missing its left argument, so it is a function of that argument.)
+
+### an undeclared effect
+main:None = printLine "Hello"
+--> error: line 1, in `main`: `main` has the effect Output, but does not declare it. Write `! Output` after its type.
+
+### an undeclared effect from a function argument
+main:None ! Output = 1 upTo 3 map intToStr forEach \s -> readLine |> printLine
+--> error: line 1, in `main`: `main` has the effect Input, but does not declare it. Write `! Input` after its type.
+
+### an effectful function where a pure one is expected
+apply:Integer f:(Integer -> Integer) x:Integer = f x
+shout:Integer ! Output x:Integer = printLine "!" ; x
+main:Integer = apply shout 1
+--> error: line 3, column 22, in `main`: Argument `shout` of type (Integer -> Integer ! Output) does not fit parameter of type (Integer -> Integer) of `apply`.
+
+### a section keeps the effects of the function it gets
+printAll:(List[String] -> None) = forEach printLine
+--> error: line 1, column 35, in `printAll`: `printAll` should be (List[String] -> None), but `forEach printLine` is (List[String] -> None ! Output).
+
+### an effect variable that doesn't belong to a parameter
+f:Integer ! e x:Integer = x
+--> error: line 1, in `f`: The effect variable `e` must stand for the effects of a parameter, like `e` in `f:(a -> b ! e)`.
+
+### a rigid type variable
+f:a x:Integer = x
+--> error: line 1, column 17, in `f`: `f` should be a, but `x` is Integer.
+
+### an unknown type
+f:Foo x:Integer = x
+--> error: line 1, in `f`: Unknown type `Foo`.
+
+### the wrong number of type arguments
+f:List x:Integer = Empty
+--> error: line 1, in `f`: `List` needs 1 type arguments, but got 0.
+
+### an unknown name
+main:Integer = foo 1
+--> error: line 1, column 16, in `main`: Unknown name `foo`.
+
+### an unknown name in a sub-definition
+main:Integer = x
+    x:Integer = y + 1
+--> error: line 2, column 17, in `x`: Unknown name `y`.
+
+### an operator with the wrong shape
++++:Integer a:Integer = a
+--> error: line 1: The operator `+++` needs one parameter on each side, like `a:A _ b:B`.
+
+### two parameters on the left
+f:Integer a:Integer b:Integer _ = a
+--> error: line 1: Only one parameter can be on the left of the _ in `f`.
+
+### two parameters on the left in a function type
+f:Integer g:(Integer, Integer _ -> Integer) = 1
+--> error: line 1, column 33: Only one parameter can be on the left of the _.
+
+### a parameter named like an operator
+f:Integer ++:Integer = 1
+--> error: line 1, column 11: A parameter can't be named like an operator: `++`.
+
+### `|>` can't be defined
+|>:Integer a:Integer _ b:Integer = a
+--> error: line 1, column 1: Expected a name, but found `|>`.
+
+### a name defined twice
+x:Integer = 1
+x:Integer = 2
+--> error: line 2: `x` is defined twice.
+
+### a constructor that is also defined as a function
+Point := Point x:Integer y:Integer
+Point:Integer = 1
+--> error: line 2: `Point` is defined twice.
+
+### a type defined in the prelude
+List := Foo
+--> error: line 1: The type `List` is already defined in the prelude.
+
+### a lowercase constructor
+Color := red | Green
+--> error: line 1, column 10: Constructor names start with an uppercase letter: `red`.
+
+### a type variable that is not declared
+Box := Box content:a
+--> error: line 1: Unknown type variable `a` in `Box`. Declare it like `Box[a]`.
+
+### indentation
+x:Integer = 1
+  y:Integer = 2
+--> error: line 2: Indentation must be a multiple of 4 spaces.
+
+### tabs
+x:Integer = 1
+	y:Integer = 2
+--> error: line 2: No tabs allowed.
+
+### no main
+x:Integer = 1
+--> error: The program has no `main`.
+
+### a value defined in terms of itself
+x:Integer = x + 1
+main:None ! Output = printLine (intToStr x)
+--> error: `x` is defined in terms of itself.
+
+### division by zero
+main:None ! Output = 1 / 0 |> intToStr |> printLine
+--> error: Division by zero.
+
+### reading after the end of the input
+main:None ! Input, Output = readLine |> printLine ; readLine |> printLine
+<-- one\n
+--> error: `readLine`: There is no more input.
+
+### not a number
+main:None ! Input, Output = readLine |> strToInt |> intToStr |> printLine
+<-- abc\n
+--> error: `strToInt`: "abc" is not an integer.
+
+### a named function takes the next atom as its argument, even an operator
+main:None ! Output = ifElse (square == square) "yes" "no" |> printLine
+    square:Integer x:Integer = x * x
+--> error: line 1, column 37, in `main`: Argument `==` of type (?, ? -> Boolean) does not fit parameter of type Integer of `square`.
+
+### comparing functions
+main:None ! Output = ifElse ((square) == (square)) "yes" "no" |> printLine
+    square:Integer x:Integer = x * x
+--> error: Functions can't be compared.

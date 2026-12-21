@@ -1,0 +1,16 @@
+chosen
+eager 1
+eager 2
+shout 1
+shout 2
+shout 3
+6
+then
+short-circuit
+1
+2
+done
+1
+inside the lambda
+2
+inside the lambda

@@ -16,11 +16,11 @@ Everything here is experimental, intended for my learning and entertainment, and
 
 ## Philosophy
 
-- [Ubiquefix notation](Ubiquefix.md)
-- Functions are first-class values.
-- Expressions are evaluated lazily.
+- [Ubiquefix notation](Ubiquefix.md): functions can be prefix, infix, or postfix, so code reads from left to right.
+- Functions are first-class values, and curried.
 - Everything is an expression. Definitions are immutable.
 - The potential side effects of a function are reflected in its type.
+- Evaluation is strict, so effects happen in the order they are written.
 
 ## Example
 
@@ -33,11 +33,9 @@ square:Integer x:Integer = x * x
 `upTo`, `map` and `sum` come from the [prelude](compiler/prelude.bhg), where they are defined like this:
 
 ```
-Node[a] := struct head:a tail:List[a]
-List[a] := union None | Node[a]
+List[a] := Empty | Node head:a tail:List[a]
 
-map:List[b] xs:List[a] _ f:(a -> b) = xs List.match none mapNode
-    mapNode:List[b] x:a rest:List[a] = Node (f x) (rest map f)
+map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Node (f x) (rest map f)
 
 sum:Integer xs:List[Integer] _ = xs fold + 0
 ```
@@ -45,43 +43,53 @@ sum:Integer xs:List[Integer] _ = xs fold + 0
 The `_` marks where the function name stands among its parameters, so `map` is used infix (`xs map f`) and `sum`
 postfix (`xs sum`). `|>` passes a value to a prefix function. Operators (names made of symbols, like `+`,
 `&&`, `++`, or your own `<>`) bind like in math (`1 + 2 * 3` is `7`); their first character sets the level. Named
-functions bind tighter than operators. See [Ubiquefix notation](Ubiquefix.md) for
-the rules.
+functions bind tighter than operators. `\x rest -> ...` is a lambda. See [Ubiquefix notation](Ubiquefix.md) for the
+rules.
 
-Types start with an uppercase letter, type variables (generics) with a lowercase letter.
+Types start with an uppercase letter, type variables (generics) with a lowercase letter. Every definition has a type
+annotation.
 
-## Unions
+## Types
 
-A value of a union type can't be used where only one of its options is allowed: `Node.head` needs a `Node`, not a
-`List`, which might be `none`. Every union `U` comes with `U.match`, which takes one branch per option, in the order
-of the declaration. A branch is a function that gets the option's content (a struct's fields, or the value itself
-for other types), or just a value for options without content, like `None`. Only the matching branch is evaluated.
-So `xs List.match none mapNode` above is `none` for an empty list, and `mapNode` called with the head and the tail
-otherwise.
+A type definition lists its constructors, each with its fields:
 
-`U.match` has the effects of its branches (see effect variables below).
+```
+Shape := Circle radius:Integer | Rectangle width:Integer height:Integer
+Point := Point x:Integer y:Integer
+Maybe[a] := Nothing | Just value:a
+```
 
-## Effects
+Constructors are prefix functions (`Circle 2`), or constants if they have no fields (`Nothing`). Every type `T` gets
+`T.match`, which takes one branch per constructor, in the order of the declaration. A branch is a function of the
+constructor's fields, or just a value for a constructor without fields:
+
+```
+area:Integer shape:Shape _ = shape Shape.match (\r -> 3 * r * r) (\w h -> w * h)
+```
+
+Only the matching branch is evaluated. A type with a single constructor (a struct) also gets an accessor for each
+field: `Point.x p`.
+
+## Evaluation and effects
+
+Evaluation is strict: the arguments of a function are evaluated from left to right before it's called. Only
+`ifElse`, `&&`, `||` and `T.match` evaluate just the arguments they need (when they get all of them at once).
 
 A definition that has side effects declares them with `!` after its type: `main:None ! Input, Output`. There are
 two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Function types carry their effects, too.
 The type checker rejects undeclared effects, and a function with an effect can't be passed where a pure function is
-expected.
+expected. Creating a lambda, a section or a partial application has no effect; calling it later does.
 
-An effect is counted where its expression is written, and it happens when its value is first needed. Because
-evaluation is lazy, the order of effects is explicit: `a then b` evaluates `a`, then `b`.
+`a ; b` evaluates `a`, then `b`:
 
 ```
-main:None ! Input, Output = printLine "Your name?" then (readLine |> greet)
+main:None ! Input, Output = printLine "Your name?" ; readLine |> greet
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 ```
 
-Each written occurrence of an effectful expression runs at most once. So an argument is evaluated at most once:
-`greet` can use `name` several times, and the line is read only once. But an effectful constant (e.g.
-`line:String ! Input = readLine`) written twice runs twice: `line then line` reads two lines. Creating a section or a
-partial application has no effect; calling it later does.
-
-`readLines` is the lazy list of all remaining input lines:
+A definition without parameters is evaluated when it's first used. A pure one keeps its value (once per call of the
+function it's defined in, for sub-definitions); one with effects runs again at each use, so
+`line:String ! Input = readLine` reads a new line each time. `readLines` reads all remaining lines into a list:
 `readLines map strToInt sum |> intToStr |> printLine` prints the sum of the numbers in the input.
 
 ### Effect variables
@@ -89,23 +97,22 @@ partial application has no effect; calling it later does.
 A lowercase name after `!` is an effect variable. It stands for the effects of a function passed in:
 
 ```
-forEach:None ! e xs:List[a] _ f:(a -> None ! e) = xs List.match none forEachNode
-    forEachNode:None ! e x:a rest:List[a] = f x then (rest forEach f)
+map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Node (f x) (rest map f)
 ```
 
-So `xs forEach printLine` has the effect `Output`, and `xs forEach readAndPrint` has whatever `readAndPrint` has.
-`map`, `filter` and `fold` stay pure on purpose: with lazy evaluation, their function is called only when (and if)
-an element is needed, so effects in it would happen in a surprising order, or not at all. `forEach` runs them in
-order.
+So `xs map square` has no effects, and `xs map shout` has whatever `shout` has. `filter`, `fold` and `forEach`
+work the same way.
 
 ## Usage
 
 ```
 python3 -m compiler examples/sum_of_squares.bhg
-python3 -m unittest compiler/test_interpretation.py
+python3 -m unittest compiler/test_behagolit.py
 ```
 
-The interpreter is a Python prototype. It evaluates lazily (call-by-need).
+The interpreter is a Python prototype: a lexer, a parser that knows the shapes of all names before it reads
+expressions, a type checker, and a strict evaluator. The tests are Behagolit programs and expressions with their
+expected output, types, or errors, in [tests](tests).
 
 ## Etymology
 

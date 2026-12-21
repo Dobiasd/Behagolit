@@ -1,130 +1,144 @@
 """Turns tokens into definitions.
 
-Expressions are only split into atoms here (see `Juxtaposition`). Which atom is applied to which is decided later,
-by the ubiquefix resolution, because it depends on the shapes of the names.
+Parsing happens in two passes. The first one reads the headers of all definitions (names, parameters, types), so
+the shape of every name is known. The second one parses the bodies with these shapes (see `ExpressionParser`).
+Types are not needed for that: which function is applied to which value is decided by the syntax alone.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Optional, Tuple, Type, TypeVar
+from dataclasses import dataclass, field
+from typing import Callable, Dict, FrozenSet, List, Optional, Tuple, Type as PyType, TypeVar
 
-from .built_ins import struct_constructor, struct_accessor, union_matcher
 from .errors import ParseException
-from .expressions import Expression, PrimitiveExpression, Variable, CompoundFunction, PrimitiveFunction, Constant, \
-    Definition, Juxtaposition, Parenthesized
-from .lexing import is_operator, Token, Name, Assignment, StringConstant, IntegerConstant, Semicolon, BoolConstant, \
-    LeftParenthesis, RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, VerticalBar, ScopeOpen, \
-    ScopeClose, Hole, LeftBracket, RightBracket, Bang
-from .type_checking import TypeDefinition, TypeDefinitions
-from .type_signatures import TypeSignaturePrimitive, TypeSignature, TypeSignatureFunction, TypeVariable, \
-    KNOWN_EFFECTS, substitute
+from .lexing import is_operator, operator_precedence, Token, Name, Assignment, StringConstant, IntegerConstant, \
+    LineEnd, BoolConstant, LeftParenthesis, RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, \
+    VerticalBar, ScopeOpen, ScopeClose, Hole, LeftBracket, RightBracket, Bang, Backslash, Pipe, \
+    Sequence as SequenceToken
+from .syntax import Type, TypeName, TypeVariable, FunctionType, Expression, Literal, Variable, Call, Lambda, \
+    Sequence, Parameter, Definition, Constructor, TypeDefinition, TypeDefinitions, Shape, VALUE, KNOWN_EFFECTS, \
+    SECTION_PARAMETER, function_type
 
 T = TypeVar("T", bound=Token)
 
 
-@dataclass(frozen=True)
-class StructField:
-    name: str
-    type_sig: TypeSignature
-
-
-# Operator-like names with a fixed meaning in the syntax.
-RESERVED_OPERATORS = {"|>"}
-
-
-def is_type_variable(name: str) -> bool:
+def is_lowercase(name: str) -> bool:
     return name[0].islower()
 
 
-class Parser:
-    def __init__(self, tokens: List[Token], known_types: Optional[TypeDefinitions] = None) -> None:
+class Scope:
+    """The shapes of the names that can be used in an expression."""
+
+    def __init__(self, shapes: Dict[str, Shape], parent: Optional[Scope] = None) -> None:
+        self.shapes = shapes
+        self.parent = parent
+
+    def lookup(self, name: str) -> Optional[Shape]:
+        scope: Optional[Scope] = self
+        while scope is not None:
+            if name in scope.shapes:
+                return scope.shapes[name]
+            scope = scope.parent
+        return None
+
+
+def shape_of(definitions: Dict[str, Definition]) -> Dict[str, Shape]:
+    return {name: definition.shape for name, definition in definitions.items()}
+
+
+class TokenReader:
+    def __init__(self, tokens: List[Token], lines: List[str]) -> None:
         self.tokens = tokens
+        self.lines = lines
         self.pos = 0
-        # Types defined elsewhere (the prelude) that this program can use.
-        self.known_types = known_types or {}
 
-    # --- token helpers
-
-    def peek(self, offset: int = 0) -> Token | None:
+    def peek(self, offset: int = 0) -> Optional[Token]:
         idx = self.pos + offset
         return self.tokens[idx] if idx < len(self.tokens) else None
 
-    def at(self, *token_types: Type[Token]) -> bool:
+    def at(self, *token_types: PyType[Token]) -> bool:
         return isinstance(self.peek(), token_types)
 
-    def current_or_last(self) -> Token | None:
+    def current_or_last(self) -> Optional[Token]:
         return self.peek() or (self.tokens[-1] if self.tokens else None)
 
-    def line(self) -> int | None:
-        token = self.current_or_last()
-        return token.line if token else None
-
-    def error(self, message: str) -> ParseException:
-        token = self.current_or_last()
+    def error(self, message: str, token: Optional[Token] = None) -> ParseException:
+        token = token or self.current_or_last()
         return ParseException(message, token.line if token else None, column=token.column if token else None)
 
     def next(self) -> Token:
         token = self.peek()
         if token is None:
-            raise self.error("Unexpected end of input.")
+            raise self.error("Unexpected end of the line.")
         self.pos += 1
         return token
 
-    def expect(self, token_type: Type[T], what: str) -> T:
+    def expect(self, token_type: PyType[T], what: str) -> T:
         token = self.peek()
         if not isinstance(token, token_type):
-            found = "the end of input" if token is None else describe_token(token)
+            found = "the end of the line" if token is None else describe_token(token)
             raise self.error(f"Expected {what}, but found {found}.")
         self.pos += 1
         return token
 
-    def skip_semicolons(self) -> None:
-        while self.at(Semicolon):
-            self.pos += 1
+    def source(self, start: int) -> str:
+        """The source code from the token at `start` up to the current token."""
+        first, last = self.tokens[start], self.tokens[self.pos - 1]
+        if first.line != last.line or not first.line:
+            return ""
+        return self.lines[first.line - 1][first.column - 1:last.end - 1]
 
-    # --- grammar
+    def position(self, start: int) -> Tuple[int, int]:
+        return self.tokens[start].line, self.tokens[start].column
 
-    def type_sig(self) -> TypeSignature:
-        """`Integer`, `List[a]`, a type variable `a`, or a function type like `(Integer, Boolean -> String)`.
-        Commas between parameter types are optional. A `_` marks the position of the function
-        among its parameters, e.g., `(Integer _ Integer -> Integer)` for an infix function."""
+    # --- types
+
+    def type(self) -> Type:
+        return self.type_with_shape()[0]
+
+    def type_with_shape(self) -> Tuple[Type, Shape]:
+        """`Integer`, `List[a]`, a type variable `a`, or a function type like `(Integer, Boolean -> String ! Output)`.
+        A `_` marks the position of the function among its parameters, e.g., `(Integer _ Integer -> Integer)` for an
+        infix function. That's the shape a parameter of this type gets."""
         if self.at(Name):
             name = self.expect(Name, "a type").value
-            if is_type_variable(name):
-                return TypeVariable(name)
-            args: List[TypeSignature] = []
+            if is_lowercase(name):
+                return TypeVariable(name), VALUE
+            args: List[Type] = []
             if self.at(LeftBracket):
                 self.next()
-                args.append(self.type_sig())
+                args.append(self.type())
                 while self.at(Comma):
                     self.next()
-                    args.append(self.type_sig())
+                    args.append(self.type())
                 self.expect(RightBracket, "]")
-            return TypeSignaturePrimitive(name, tuple(args))
+            return TypeName(name, tuple(args)), VALUE
         self.expect(LeftParenthesis, "a type")
-        params: List[TypeSignature] = []
-        left_arity = None
+        params: List[Type] = []
+        hole: Optional[int] = None
         while not self.at(Arrow):
             if self.at(Comma):
                 self.next()
             elif self.at(Hole):
-                if left_arity is not None:
+                if hole is not None:
                     raise self.error("Only one _ is allowed in a function type.")
+                hole = len(params)
                 self.next()
-                left_arity = len(params)
             else:
-                params.append(self.type_sig())
+                params.append(self.type())
         if not params:
             raise self.error("A function type needs at least one parameter.")
+        if hole is not None and hole > 1:
+            raise self.error("Only one parameter can be on the left of the _.")
         self.expect(Arrow, "->")
-        return_type = self.type_sig()
+        result = self.type()
         effects = self.effects()
         self.expect(RightParenthesis, ") at the end of the function type")
-        return TypeSignatureFunction(params, return_type, left_arity or 0, effects)
+        left = 1 if hole == 1 else 0
+        return function_type(params, result, effects), Shape(left, len(params) - left)
 
     def effects(self) -> FrozenSet[str]:
-        """`! Output` after a return type."""
+        """`! Output` after a result type."""
         if not self.at(Bang):
             return frozenset()
         self.next()
@@ -134,107 +148,276 @@ class Parser:
             effects.append(self.expect(Name, "an effect").value)
         for effect in effects:
             # Lowercase names are effect variables, like `e` in `forEach:None ! e xs:List[a] _ f:(a -> None ! e)`.
-            if effect not in KNOWN_EFFECTS and not is_type_variable(effect):
+            if effect not in KNOWN_EFFECTS and not is_lowercase(effect):
                 raise self.error(f"Unknown effect `{effect}`. Known effects: {', '.join(KNOWN_EFFECTS)}, "
                                  f"or a lowercase effect variable.")
         return frozenset(effects)
 
-    def expression(self) -> Expression:
-        """A sequence of atoms until the end of the line or a closing parenthesis."""
-        atoms: List[Expression] = []
-        while not self.at(RightParenthesis, Semicolon) and self.peek() is not None:
-            token = self.next()
-            position = (token.line, token.column) if token.line and token.column else None
-            if isinstance(token, (StringConstant, IntegerConstant, BoolConstant)):
-                atoms.append(PrimitiveExpression(token.value, position=position))
-            elif isinstance(token, NoneConstant):
-                atoms.append(PrimitiveExpression(None, position=position))
-            elif isinstance(token, Name):
-                atoms.append(Variable(token.value, position=position))
-            elif isinstance(token, LeftParenthesis):
-                atoms.append(Parenthesized(self.expression(), position=position))
-                self.expect(RightParenthesis, ")")
-            else:
-                self.pos -= 1
-                raise self.error(f"Unexpected {describe_token(token)} in expression.")
-        if not atoms:
-            raise self.error("Expected an expression.")
-        return atoms[0] if len(atoms) == 1 else Juxtaposition(atoms)
-
-    def typed_name(self) -> Tuple[str, TypeSignature]:
+    def typed_name(self) -> Tuple[str, Type, Shape]:
         name = self.expect(Name, "a name").value
         self.expect(Colon, f": and the type of `{name}`")
-        return name, self.type_sig()
+        return name, *self.type_with_shape()
 
-    def definition(self) -> Tuple[str, Definition]:
-        """`name:Type param:Type ... = expression`, followed by indented sub-definitions."""
-        line = self.line() or 0
-        name, return_type = self.typed_name()
+
+class ExpressionParser(TokenReader):
+    """Parses an expression (a sequence of tokens without line ends) with the shapes of the names in scope.
+
+    Named functions take their arguments as single atoms; operators (names made of symbols) take expressions as their
+    right operand, up to the next operator that does not bind tighter. See Ubiquefix.md for the rules.
+    """
+
+    def __init__(self, tokens: List[Token], lines: List[str]) -> None:
+        super().__init__(tokens, lines)
+
+    def at_end(self) -> bool:
+        return self.peek() is None or self.at(RightParenthesis)
+
+    def finish(self) -> None:
+        if self.peek() is not None:
+            raise self.error(f"Unexpected {describe_token(self.tokens[self.pos])}.")
+
+    def full_expression(self, scope: Scope) -> Expression:
+        """The whole body of a definition, a lambda, or the content of parentheses. If it starts with a name that is
+        missing its left argument, it's a section: a function of that argument."""
+        start = self.pos
+        section = [False]
+        parts = [self.expression(0, scope, section)]
+        while self.at(SequenceToken):
+            self.next()
+            if self.at_end():
+                raise self.error("Expected an expression after `;`.")
+            parts.append(self.expression(0, scope, None))
+        result = parts[-1]
+        for part in reversed(parts[:-1]):
+            result = Sequence(part, result, position=part.position, source=self.source(start))
+        if section[0]:
+            result = Lambda((Parameter(SECTION_PARAMETER),), result, position=self.position(start),
+                            source=self.source(start))
+        return result
+
+    def expression(self, min_level: int, scope: Scope, section: Optional[List[bool]]) -> Expression:
+        """Operators with a level of at most `min_level` end the expression (they belong to an outer one)."""
+        start = self.pos
+        left = self.nud(scope, section)
+        while not self.at_end() and not self.at(SequenceToken):
+            token = self.peek()
+            if isinstance(token, Pipe):
+                if min_level > 0:
+                    break
+                self.next()
+                left = self.pipe(left, scope, start)
+            elif isinstance(token, Name) and is_operator(token.value):
+                level = operator_precedence(token.value)
+                assert level is not None
+                if level <= min_level:
+                    break
+                self.lookup(token, scope)
+                self.next()
+                operator = Variable(token.value, position=(token.line, token.column), source=token.value)
+                if self.at_end() or self.at(SequenceToken, Pipe):
+                    left = self.call(operator, [left], start)  # `(10 -)`: a partial application
+                else:
+                    left = self.call(operator, [left, self.expression(level, scope, None)], start)
+            elif isinstance(token, Name) and self.lookup(token, scope).left == 1:
+                self.next()
+                function = Variable(token.value, position=(token.line, token.column), source=token.value)
+                left = self.call(function, [left, *self.atoms(self.lookup(token, scope).right, scope)], start)
+            else:
+                argument_start = self.pos
+                argument, is_section = self.atom(scope)
+                if is_section:
+                    left = Call(argument, (left,), position=self.position(argument_start), source=self.source(start))
+                else:
+                    left = self.call(left, [argument], start)
+        return left
+
+    def nud(self, scope: Scope, section: Optional[List[bool]]) -> Expression:
+        """The start of an expression."""
+        start = self.pos
+        token = self.peek()
+        if token is None or self.at_end() or self.at(SequenceToken, Pipe):
+            raise self.error("Expected an expression.")
+        if isinstance(token, Name):
+            shape = self.lookup(token, scope)
+            if shape.left == 1:
+                if section is None:
+                    raise self.error(f"`{token.value}` is missing its left argument.")
+                section[0] = True
+                return Variable(SECTION_PARAMETER, position=(token.line, token.column), source=SECTION_PARAMETER)
+            self.next()
+            function = Variable(token.value, position=(token.line, token.column), source=token.value)
+            args = self.atoms(shape.right, scope)
+            return self.call(function, args, start) if args else function
+        return self.atom(scope)[0]
+
+    def atom(self, scope: Scope) -> Tuple[Expression, bool]:
+        """A literal, a name (whatever its shape), a lambda, or an expression in parentheses.
+        Also tells if it's a section in parentheses."""
+        start = self.pos
+        token = self.next()
+        position = (token.line, token.column)
+        if isinstance(token, (StringConstant, IntegerConstant, BoolConstant)):
+            return Literal(token.value, position=position, source=self.source(start)), False
+        if isinstance(token, NoneConstant):
+            return Literal(None, position=position, source="none"), False
+        if isinstance(token, Name):
+            self.lookup(token, scope)
+            return Variable(token.value, position=position, source=token.value), False
+        if isinstance(token, LeftParenthesis):
+            if isinstance(self.peek(), Name) and isinstance(self.peek(1), RightParenthesis):
+                # `(+)` is the function `+` itself, whatever its shape.
+                name = self.next()
+                assert isinstance(name, Name)
+                self.lookup(name, scope)
+                self.next()
+                return Variable(name.value, position=(name.line, name.column), source=self.source(start)), False
+            content = self.full_expression(scope)
+            self.expect(RightParenthesis, ")")
+            is_section = isinstance(content, Lambda) and content.params[0].name == SECTION_PARAMETER \
+                and not isinstance(self.tokens[start + 1], Backslash)
+            return content, is_section
+        if isinstance(token, Backslash):
+            return self.lambda_(scope, start), False
+        self.pos -= 1
+        raise self.error(f"Unexpected {describe_token(token)}.")
+
+    def atoms(self, count: int, scope: Scope) -> List[Expression]:
+        """Up to `count` arguments of a named function. Fewer at the end give a partial application."""
+        args: List[Expression] = []
+        while len(args) < count and not self.at_end() and not self.at(SequenceToken, Pipe):
+            args.append(self.atom(scope)[0])
+        return args
+
+    def lambda_(self, scope: Scope, start: int) -> Expression:
+        """`\\x y -> body`. The body extends as far as possible: to the closing parenthesis or the end of the line."""
+        params: List[Parameter] = []
+        shapes: Dict[str, Shape] = {}
+        while not self.at(Arrow):
+            token = self.expect(Name, "a parameter or ->")
+            param_type: Optional[Type] = None
+            param_shape = VALUE
+            if self.at(Colon):
+                self.next()
+                param_type, param_shape = self.type_with_shape()
+            check_parameter_name(token.value, self.error)
+            shapes[token.value] = param_shape
+            params.append(Parameter(token.value, param_type, param_shape, position=(token.line, token.column)))
+        if not params:
+            raise self.error("A lambda needs at least one parameter.")
+        self.expect(Arrow, "->")
+        if self.at_end():
+            raise self.error("Expected the body of the lambda.")
+        body = self.full_expression(Scope(shapes, scope))
+        return Lambda(tuple(params), body, position=self.position(start), source=self.source(start))
+
+    def pipe(self, value: Expression, scope: Scope, start: int) -> Expression:
+        """`x |> f a b` is `f x a b`: `x` is the first argument of `f`, whatever its shape."""
+        token = self.peek()
+        if self.at_end() or self.at(SequenceToken, Pipe):
+            raise self.error("Expected a function after `|>`.")
+        if isinstance(token, Name):
+            self.next()
+            shape = self.lookup(token, scope)
+            function = Variable(token.value, position=(token.line, token.column), source=token.value)
+            args = self.atoms(max(shape.left + shape.right - 1, 0), scope)
+            return self.call(function, [value, *args], start)
+        atom, _ = self.atom(scope)
+        return self.call(atom, [value], start)
+
+    def call(self, function: Expression, args: List[Expression], start: int) -> Expression:
+        # `(f a) b` is the same as `f a b`, because functions are curried.
+        if isinstance(function, Call):
+            return Call(function.function, (*function.args, *args), position=function.position,
+                        source=self.source(start))
+        return Call(function, tuple(args), position=function.position, source=self.source(start))
+
+    def lookup(self, token: Name, scope: Scope) -> Shape:
+        shape = scope.lookup(token.value)
+        if shape is None:
+            raise self.error(f"Unknown name `{token.value}`.", token)
+        return shape
+
+
+def check_parameter_name(name: str, error: Callable[[str], ParseException]) -> None:
+    if is_operator(name):
+        raise error(f"A parameter can't be named like an operator: `{name}`.")
+    if not is_lowercase(name):
+        raise error(f"Parameter names start with a lowercase letter: `{name}`.")
+
+
+@dataclass
+class Header:
+    """A definition before its body is parsed."""
+    definition: Definition
+    body: List[Token]
+    where: List[Header] = field(default_factory=list)
+
+
+class Parser(TokenReader):
+    def skip_line_ends(self) -> None:
+        while self.at(LineEnd):
+            self.pos += 1
+
+    def header(self) -> Header:
+        """`name:Type ! Effects param:Type ... = expression`, followed by indented sub-definitions."""
+        name_token = self.peek()
+        line = name_token.line if name_token else None
+        name, result_type, type_shape = self.typed_name()
         effects = self.effects()
-        params: List[str] = []
-        param_types: List[TypeSignature] = []
-        left_arity = None
+        params: List[Parameter] = []
+        hole: Optional[int] = None
         while not self.at(Assignment):
             if self.at(Hole):
-                if left_arity is not None:
+                if hole is not None:
                     raise self.error(f"Only one _ is allowed in the definition of `{name}`.")
+                hole = len(params)
                 self.next()
-                left_arity = len(params)
             else:
-                param_name, param_type = self.typed_name()
-                params.append(param_name)
-                param_types.append(param_type)
+                token = self.peek()
+                param_name, param_type, param_shape = self.typed_name()
+                check_parameter_name(param_name, lambda message: self.error(message, token))
+                params.append(Parameter(param_name, param_type, param_shape,
+                                        position=(token.line, token.column) if token else None))
         self.expect(Assignment, "=")
-        body = self.expression()
-        sub_definitions = self.sub_definitions()
-        if not params:
-            if left_arity is not None:
-                raise ParseException("A _ needs parameters.", line, name)
-            if is_operator(name):
-                raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.",
-                                     line)
-            return name, Constant(sub_definitions, body, return_type, line=line, effects=effects)
-        sig = TypeSignatureFunction(param_types, return_type, left_arity or 0, effects)
-        if name in RESERVED_OPERATORS:
-            raise ParseException(f"`{name}` is reserved and can't be defined.", line)
-        if is_operator(name) and (left_arity != 1 or len(params) != 2):
-            raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.", line)
-        for param in params:
-            if is_operator(param):
-                raise ParseException(f"A parameter can't be named like an operator: `{param}`.", line)
-        return name, CompoundFunction(sub_definitions, sig, params, body, line=line)
-
-    def sub_definitions(self) -> Dict[str, Definition]:
-        if not (self.at(Semicolon) and isinstance(self.peek(1), ScopeOpen)):
-            return {}
-        self.pos += 2
-        definitions: Dict[str, Definition] = {}
-        self.skip_semicolons()
-        while not self.at(ScopeClose):
-            add_unique(definitions, *self.definition())
-            self.skip_semicolons()
-        self.expect(ScopeClose, "the end of the indented block")
-        return definitions
-
-    def struct(self) -> List[StructField]:
-        """The part after `Name := struct`."""
-        fields: List[StructField] = []
-        while not self.at(Semicolon):
-            fields.append(StructField(*self.typed_name()))
-        return fields
-
-    def union(self) -> List[TypeSignature]:
-        """The part after `Name := union`."""
-        options = [self.type_sig()]
-        while self.at(VerticalBar):
+        body_start = self.pos
+        while not self.at(LineEnd):
             self.next()
-            options.append(self.type_sig())
-        return options
+        body = self.tokens[body_start:self.pos]
+        if not body:
+            raise self.error(f"Expected the body of `{name}`.")
+        self.next()
+        if hole is not None and hole > 1:
+            raise ParseException(f"Only one parameter can be on the left of the _ in `{name}`.", line)
+        if hole is not None and not params:
+            raise ParseException("A _ needs parameters.", line)
+        if params:
+            left = 1 if hole == 1 else 0
+            shape = Shape(left, len(params) - left)
+        else:
+            # A constant of a function type, e.g., `sumOfSquares:(List[Integer] _ -> Integer) = map square sum`.
+            shape = type_shape
+        if is_operator(name) and shape != Shape(1, 1):
+            raise ParseException(f"The operator `{name}` needs one parameter on each side, like `a:A _ b:B`.", line)
+        definition = Definition(name, params, result_type, effects, None, shape, line=line)
+        return Header(definition, body, self.sub_headers())
 
-    def type_header(self) -> Tuple[str, List[str]]:
-        """`Name` or `Name[a, b]` on the left of `:=`."""
-        name = self.expect(Name, "a type name").value
-        if is_type_variable(name):
+    def sub_headers(self) -> List[Header]:
+        if not self.at(ScopeOpen):
+            return []
+        self.next()
+        headers: List[Header] = []
+        self.skip_line_ends()
+        while not self.at(ScopeClose):
+            headers.append(self.header())
+            self.skip_line_ends()
+        self.expect(ScopeClose, "the end of the indented block")
+        return headers
+
+    def type_definition(self) -> TypeDefinition:
+        """`Name[a, b] := Constructor field:Type ... | Constructor ...`"""
+        name_token = self.expect(Name, "a type name")
+        name = name_token.value
+        if is_lowercase(name):
             raise self.error(f"Type names start with an uppercase letter: `{name}`.")
         params: List[str] = []
         if self.at(LeftBracket):
@@ -245,39 +428,36 @@ class Parser:
                 params.append(self.expect(Name, "a type variable").value)
             self.expect(RightBracket, "]")
         self.expect(ColonEqual, ":=")
-        return name, params
+        constructors = [self.constructor()]
+        while self.at(VerticalBar):
+            self.next()
+            constructors.append(self.constructor())
+        self.expect(LineEnd, "| or the end of the line")
+        return TypeDefinition(name, params, constructors, name_token.line)
 
-    def program(self) -> Tuple[Dict[str, Definition], TypeDefinitions]:
-        definitions: Dict[str, Definition] = {}
-        types: TypeDefinitions = {}
-        union_lines: Dict[str, int] = {}
-        self.skip_semicolons()
+    def constructor(self) -> Constructor:
+        token = self.expect(Name, "a constructor")
+        if is_lowercase(token.value) or is_operator(token.value):
+            raise self.error(f"Constructor names start with an uppercase letter: `{token.value}`.", token)
+        fields: List[Tuple[str, Type]] = []
+        while self.at(Name):
+            field_name, field_type, _ = self.typed_name()
+            fields.append((field_name, field_type))
+        return Constructor(token.value, fields)
+
+    def program(self) -> Tuple[List[Header], List[TypeDefinition]]:
+        headers: List[Header] = []
+        types: List[TypeDefinition] = []
+        self.skip_line_ends()
         while self.peek() is not None:
             if self.at(ScopeOpen):
                 raise self.error("Unexpected indentation.")
             if isinstance(self.peek(1), (ColonEqual, LeftBracket)):
-                line = self.line()
-                name, params = self.type_header()
-                if name in types:
-                    raise ParseException(f"The type `{name}` is defined twice.", line)
-                kind = self.expect(Name, "struct or union").value
-                if kind == "struct":
-                    fields = self.struct()
-                    types[name] = TypeDefinition(params, fields=[(f.name, f.type_sig) for f in fields])
-                    for definition_name, definition in struct_definitions(name, params, fields).items():
-                        add_unique(definitions, definition_name, definition, line)
-                elif kind == "union":
-                    types[name] = TypeDefinition(params, self.union())
-                    union_lines[name] = line or 0
-                else:
-                    raise ParseException(f"Expected struct or union, but found `{kind}`.", line)
+                types.append(self.type_definition())
             else:
-                add_unique(definitions, *self.definition())
-            self.skip_semicolons()
-        all_types = self.known_types | types
-        for name, line in union_lines.items():
-            add_unique(definitions, f"{name}.match", union_match(name, all_types), line)
-        return definitions, types
+                headers.append(self.header())
+            self.skip_line_ends()
+        return headers, types
 
 
 def describe_token(token: Token) -> str:
@@ -287,80 +467,66 @@ def describe_token(token: Token) -> str:
         return f"`{str(token.value).lower()}`"
     if isinstance(token, StringConstant):
         return f'"{token.value}"'
-    names = {Semicolon: "the end of the line", ScopeOpen: "an indentation", ScopeClose: "the end of a block",
+    names = {LineEnd: "the end of the line", ScopeOpen: "an indentation", ScopeClose: "the end of a block",
              LeftParenthesis: "`(`", RightParenthesis: "`)`", LeftBracket: "`[`", RightBracket: "`]`",
-             Comma: "`,`", Colon: "`:`", Assignment: "`=`",
-             ColonEqual: "`:=`", Arrow: "`->`", VerticalBar: "`|`", Hole: "`_`", NoneConstant: "`none`", Bang: "`!`"}
+             Comma: "`,`", Colon: "`:`", Assignment: "`=`", ColonEqual: "`:=`", Arrow: "`->`", VerticalBar: "`|`",
+             Hole: "`_`", NoneConstant: "`none`", Bang: "`!`", Backslash: "`\\`", Pipe: "`|>`",
+             SequenceToken: "`;`"}
     return names.get(type(token), type(token).__name__)
 
 
-def add_unique(definitions: Dict[str, Definition], name: str, definition: Definition,
-               line: int | None = None) -> None:
-    if name in definitions:
-        raise ParseException(f"`{name}` is defined twice.", line or definition.line or None)
-    definitions[name] = definition
+def add_unique(definitions: Dict[str, Definition], definition: Definition) -> None:
+    if definition.name in definitions:
+        raise ParseException(f"`{definition.name}` is defined twice.", definition.line)
+    definitions[definition.name] = definition
 
 
-def struct_definitions(name: str, params: List[str], fields: List[StructField]) -> Dict[str, Definition]:
-    """A struct `Foo` provides the constructor `Foo` and an accessor `Foo.field` for each field."""
-    struct_type = TypeSignaturePrimitive(name, tuple(TypeVariable(p) for p in params))
-    field_names = [f.name for f in fields]
-    definitions: Dict[str, Definition] = {name: PrimitiveFunction(
-        {}, TypeSignatureFunction([f.type_sig for f in fields], struct_type), field_names,
-        struct_constructor(name, field_names), lazy=True)}
-    for f in fields:
-        definitions[f"{name}.{f.name}"] = PrimitiveFunction(
-            {}, TypeSignatureFunction([struct_type], f.type_sig), ["the_struct"], struct_accessor(name, f.name))
+def parse_bodies(headers: List[Header], scope: Scope, lines: List[str]) -> Dict[str, Definition]:
+    definitions: Dict[str, Definition] = {}
+    for header in headers:
+        add_unique(definitions, header.definition)
+    for header in headers:
+        definition = header.definition
+        param_shapes = {param.name: param.shape for param in definition.params}
+        inner = Scope(param_shapes, scope)
+        definition.where = parse_bodies(header.where, Scope(shape_of(
+            {h.definition.name: h.definition for h in header.where}), inner), lines)
+        parser = ExpressionParser(header.body, lines)
+        try:
+            definition.body = parser.full_expression(Scope(shape_of(definition.where), inner))
+            parser.finish()
+        except ParseException as e:
+            e.locate(definition.line, definition.name)
+            raise
     return definitions
 
 
-def parse(tokens: List[Token], known_types: Optional[TypeDefinitions] = None) \
-        -> Tuple[Dict[str, Definition], TypeDefinitions]:
-    """Parses a whole program into definitions and type definitions (structs and unions).
-    `known_types` are types defined elsewhere (the prelude) that the program can use."""
-    return Parser(tokens, known_types).program()
+def parse(source: str, tokens: List[Token], scope: Scope) -> Tuple[Dict[str, Definition], TypeDefinitions]:
+    """Parses a whole program into definitions and type definitions.
+    `scope` has the shapes of the names that are defined elsewhere (built-ins, prelude)."""
+    from .data_types import type_definitions
+    lines = source.split("\n")
+    headers, type_list = Parser(tokens, lines).program()
+    types: TypeDefinitions = {}
+    generated: Dict[str, Definition] = {}
+    for type_definition in type_list:
+        if type_definition.name in types:
+            raise ParseException(f"The type `{type_definition.name}` is defined twice.", type_definition.line)
+        types[type_definition.name] = type_definition
+        for definition in type_definitions(type_definition).values():
+            add_unique(generated, definition)
+    for header in headers:
+        if header.definition.name in generated:
+            raise ParseException(f"`{header.definition.name}` is defined twice.", header.definition.line)
+    own = shape_of(generated) | {h.definition.name: h.definition.shape for h in headers}
+    definitions = parse_bodies(headers, Scope(own, scope), lines)
+    return generated | definitions, types
 
 
-def union_match(name: str, types: TypeDefinitions) -> Definition:
-    """`U.match` for a union `U := union A | B ...`: `u U.match onA onB ...` gives the result of the branch of the
-    option `u` is. A branch gets the content of the option: a struct's fields as parameters, or the value itself
-    for other types. Options without content (`None`, structs without fields) take a plain value instead."""
-    definition = types[name]
-    assert definition.options is not None
-    result = TypeVariable(next(r for r in ["r", "result", "r1", "r2"] if r not in definition.params))
-    branch_types: List[TypeSignature] = []
-    # The branches may have effects, and so has the match then.
-    taken = set(definition.params) | {result.name}
-    effect_variable = frozenset({next(e for e in ["e", "effects", "e1", "e2"] if e not in taken)})
-    kinds: List[str] = []
-    for option in definition.options:
-        option_definition = types.get(option.name) if isinstance(option, TypeSignaturePrimitive) else None
-        if option == TypeSignaturePrimitive("None") or (option_definition and option_definition.fields == []):
-            branch_types.append(result)
-            kinds.append("value")
-        elif isinstance(option, TypeSignaturePrimitive) and option_definition and option_definition.fields:
-            mapping = dict(zip(option_definition.params, option.args))
-            branch_types.append(TypeSignatureFunction(
-                [substitute(t, mapping) for _, t in option_definition.fields], result, effects=effect_variable))
-            kinds.append("fields")
-        else:
-            branch_types.append(TypeSignatureFunction([option], result, effects=effect_variable))
-            kinds.append("whole")
-    union_type = TypeSignaturePrimitive(name, tuple(TypeVariable(p) for p in definition.params))
-    sig = TypeSignatureFunction([union_type] + branch_types, result, 1, effect_variable)
-    return PrimitiveFunction({}, sig, ["value"] + [f"on{i + 1}" for i in range(len(branch_types))],
-                             union_matcher(name, definition.options, kinds, types), lazy=True)
-
-
-def parse_type(tokens: List[Token]) -> Tuple[TypeSignature, int]:
-    parser = Parser(tokens)
-    return parser.type_sig(), parser.pos
-
-
-def parse_expression(tokens: List[Token]) -> Expression:
-    parser = Parser(tokens)
-    expression = parser.expression()
-    parser.skip_semicolons()
-    if parser.peek() is not None:
-        raise parser.error(f"Unexpected {describe_token(parser.tokens[parser.pos])}.")
+def parse_expression(source: str, scope: Scope) -> Expression:
+    from .lexing import lex
+    tokens = [t for t in lex(source) if not isinstance(t, LineEnd)]
+    parser = ExpressionParser(tokens, source.split("\n"))
+    expression = parser.full_expression(scope)
+    parser.finish()
     return expression

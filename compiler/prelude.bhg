@@ -1,30 +1,29 @@
 # The standard library. It is available in every program.
 # A program can define names that are also defined here; its own definition is used then.
 
-Node[a] := struct head:a tail:List[a]
-List[a] := union None | Node[a]
+List[a] := Empty | Node head:a tail:List[a]
 
-# `xs List.match ifEmpty onNode` is `ifEmpty` for an empty list, or `onNode` called with the head and the tail.
-# (Every union gets such a `.match`.)
+# `xs List.match onEmpty onNode` is `onEmpty` for an empty list, or `onNode` called with the head and the tail.
+# (Every type gets such a `.match`.)
 
 # `1 upTo 4` is the list 1, 2, 3, 4.
-upTo:List[Integer] from:Integer _ to:Integer = ifElse (from > to) none (Node from ((from + 1) upTo to))
+upTo:List[Integer] from:Integer _ to:Integer = ifElse (from > to) Empty (Node from ((from + 1) upTo to))
 
 # `x prepend xs` puts `x` in front of `xs`.
 prepend:List[a] x:a _ xs:List[a] = Node x xs
 
-isEmpty:Boolean xs:List[a] _ = xs == none
+isEmpty:Boolean xs:List[a] _ = xs List.match true \x rest -> false
 
-map:List[b] xs:List[a] _ f:(a -> b) = xs List.match none mapNode
-    mapNode:List[b] x:a rest:List[a] = Node (f x) (rest map f)
+# `map`, `filter`, `fold` and `forEach` have the effects of the function they get (`! e`).
+map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Node (f x) (rest map f)
 
-filter:List[a] xs:List[a] _ keep:(a -> Boolean) = xs List.match none filterNode
-    filterNode:List[a] x:a rest:List[a] = ifElse (keep x) (Node x kept) kept
-        kept:List[a] = rest filter keep
+filter:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest -> ifElse (keep x) (Node x (rest filter keep)) (rest filter keep)
 
 # `xs fold + 0` combines the elements from left to right: ((0 + x1) + x2) + ...
-fold:b xs:List[a] _ f:(b _ a -> b) start:b = xs List.match start foldNode
-    foldNode:b x:a rest:List[a] = rest fold f (start f x)
+fold:b ! e xs:List[a] _ f:(b _ a -> b ! e) start:b = xs List.match start \x rest -> rest fold f (start f x)
+
+# `xs forEach printLine` calls `printLine` for each element, in order.
+forEach:None ! e xs:List[a] _ f:(a -> None ! e) = xs List.match none \x rest -> f x ; rest forEach f
 
 sum:Integer xs:List[Integer] _ = xs fold + 0
 
@@ -32,24 +31,14 @@ length:Integer xs:List[a] _ = xs map (const 1) sum
 
 const:a x:a ignored:b = x
 
-take:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) none (xs List.match none takeNode)
-    takeNode:List[a] x:a rest:List[a] = Node x (rest take (n - 1))
+take:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) Empty (xs List.match Empty \x rest -> Node x (rest take (n - 1)))
 
-drop:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) xs (xs List.match none dropNode)
-    dropNode:List[a] x:a rest:List[a] = rest drop (n - 1)
+drop:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) xs (xs List.match Empty \x rest -> rest drop (n - 1))
 
-append:List[a] xs:List[a] _ ys:List[a] = xs List.match ys appendNode
-    appendNode:List[a] x:a rest:List[a] = Node x (rest append ys)
+append:List[a] xs:List[a] _ ys:List[a] = xs List.match ys \x rest -> Node x (rest append ys)
 
-reverse:List[a] xs:List[a] _ = xs fold (flip prepend) none
+reverse:List[a] xs:List[a] _ = xs fold (flip prepend) Empty
 
-flip:(b _ a -> c) f:(a, b -> c) = flipped
-    flipped:c y:b _ x:a = f x y
+flip:(b, a -> c) f:(a, b -> c) = \y x -> f x y
 
-joinedWith:String xs:List[String] _ separator:String = xs List.match "" joinNode
-    joinNode:String x:String rest:List[String] = rest fold appendWithSeparator x
-    appendWithSeparator:String acc:String _ x:String = acc ++ separator ++ x
-
-# `xs forEach printLine` calls `printLine` for each element, in order.
-forEach:None ! e xs:List[a] _ f:(a -> None ! e) = xs List.match none forEachNode
-    forEachNode:None ! e x:a rest:List[a] = f x then (rest forEach f)
+joinedWith:String xs:List[String] _ separator:String = xs List.match "" \x rest -> rest fold (\text y -> text ++ separator ++ y) x

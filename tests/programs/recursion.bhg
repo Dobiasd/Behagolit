@@ -1,0 +1,8 @@
+# Deep recursion works, and pure local constants are evaluated once per call.
+
+factorial:Integer n:Integer = ifElse (n < 2) 1 (n * factorial (n - 1))
+
+fibonacciPairs:Integer n:Integer = ifElse (n < 2) n (half + half)
+    half:Integer = fibonacciPairs (n - 1)
+
+main:None ! Output = printLine (intToStr (factorial 20)) ; printLine (intToStr (1 upTo 10000 sum)) ; printLine (intToStr (fibonacciPairs 60))

@@ -1,7 +1,7 @@
 # Idea: "ubiquefix" notation
 
-This document describes the function-call syntax of Behagolit. Every example in it is covered by the tests in
-`compiler/test_interpretation.py`.
+This document describes the function-call syntax of Behagolit. The examples in it are covered by the tests in
+[`tests/resolution.txt`](tests/resolution.txt) and [`tests/types.txt`](tests/types.txt).
 
 ## Common notations for function calls
 
@@ -40,7 +40,7 @@ numbers map square sum
 
 i.e., a [pipeline](https://en.wikipedia.org/wiki/Pipeline_(Unix)) that reads from left to right, without a pipe
 operator between the steps (like `|>` in F# or Elixir) or method-call syntax (like `numbers.map(square).sum()`).
-(Behagolit has `|>` too, but only to feed values to functions that are declared prefix.)
+(Behagolit has `|>` too, mainly to feed values to functions that are declared prefix.)
 
 ## First attempt: let the types decide (does not work)
 
@@ -70,11 +70,11 @@ The same happens with `id`, `const`, `print`, `Some`, function composition, etc.
   (or no error at all),
 - forces a human reader to know all types to even see the structure of an expression.
 
-## Second attempt: directional (bilateral) functions
+## Second attempt: directional functions
 
 The fix is to make the position of the parameters part of a function's *declaration*, like operator fixity in
 Haskell or [mixfix operators](https://agda.readthedocs.io/en/latest/language/mixfix-operators.html) in Agda.
-Types are then never used to choose between two parses.
+The parser then knows the structure of every expression without looking at types.
 
 ### Declaring the shape of a function
 
@@ -84,122 +84,96 @@ A `_` among the parameters marks where the function name stands:
 square:Integer x:Integer = x * x                       # prefix:  square 3
 squared:Integer x:Integer _ = x * x                    # postfix: 3 squared
 plus2:Integer a:Integer _ b:Integer = a + b            # infix:   40 plus2 2
-minus2:Integer a:Integer b:Integer _ = a - b           # postfix with two parameters: 5 2 minus2
 ```
 
-Without a `_`, a function is prefix. Names made of symbols (`+`, `==`, `&&`, `++`, or user-defined ones like `<>`)
-are operators: always infix, with one parameter on each side. The built-in words (`plus`, `multiply`, `concat`, ...)
-are prefix.
+At most one parameter can be on the left. (Earlier versions allowed more, like `5 2 minus2`, but no function used
+that, and it made the rules much more complicated.) Without a `_`, a function is prefix.
 
-We call the number of parameters on the left and right side of the name the *shape* of the function.
-The shape is part of the name, not of the type: `squared` and `square` both have the type `(Integer -> Integer)`, and
-both can be passed where such a function is wanted.
+Names made of symbols (`+`, `==`, `&&`, `++`, or your own, like `<>`) are *operators*: always infix, with one
+parameter on each side. The built-in words (`plus`, `multiply`, `concat`, ...) are prefix.
 
-A function-typed parameter gets its shape from its type annotation:
+The numbers of parameters on the left (0 or 1) and on the right are the *shape* of a name. The shape belongs to the
+name, not to its type: `squared` and `square` both have the type `(Integer -> Integer)`, and both can be passed where
+such a function is wanted. A parameter gets its shape from the `_` in its type annotation:
 
 ```
 applyInfix:Integer f:(Integer _ Integer -> Integer) = 40 f 2
 applyPrefix:Integer f:(Integer, Integer -> Integer) = f 40 2
 ```
 
-### Resolution rules
+A constant whose type is a function gets its shape from its type, too:
+`sumOfSquares:(List[Integer] _ -> Integer) = map square sum` is used as `numbers sumOfSquares`.
 
-An expression is a sequence of atoms (literals, names, and expressions in parentheses). It is read from left to
-right, with a stack of finished values and at most one *waiting* function (one that still needs arguments from its
-right).
+### Rules
 
-1. If a function is waiting, the next atom becomes its next argument, as a whole, whatever its shape. So
-   `numbers map squared` passes `squared` to `map`, even though `squared` is postfix.
-2. Otherwise, the atom is processed:
-    - A non-function value is pushed onto the stack.
-    - A function takes its left arguments from the stack (the nearest value goes into the nearest parameter) and
-      then waits for its right arguments.
-    - If left arguments are missing, they become the parameters of the whole expression (a *section*).
-      `% 3 == 0` is the function `x -> x % 3 == 0`.
-3. When a function has all its arguments, its result is processed by rule 2 again. So if the result is a function
-   itself, it continues to consume atoms (that's currying: `foo 40 2` works if `foo 40` returns a function).
-   A returned function takes left arguments only if they are there; otherwise it's a value (no section). So
-   `(flip prepend)` is just the flipped function, even though it is infix.
-4. `x |> f a b` means `(f) x a b`. The pipe ends the expression on its left, which has to be a single value, and
-   passes it as the first argument to the function on its right.
-5. Operators bind like in math. When an operator (`+`, `*`, `==`, `&&`, ...) is processed by rule 2, its right
-   operand is everything up to the next operator that does not bind tighter. An operator's first character sets
-   its level (like in Scala), from loosest: `|`, `&`, `= ! < >`, `+ -`, `* / %`, all others (e.g. `^`).
-   So a user-defined `<>` binds like `<`, and `++` like `+`. Named functions bind tighter than all operators,
-   and `|>` looser.
-   So `1 + 2 * 3` is `7`, `10 - 3 - 2` is `5`, and `2 * xs sum + 1` is `(2 * (xs sum)) + 1`.
-   Only a bare operator in operator position counts: `xs fold + 0` passes `+` to `fold` (rule 1), and `(+)` is a
-   plain prefix function.
-6. At the end, a function still waiting becomes a partial application (`10 -` is `y -> 10 - y`), and exactly one value
-   must remain. `1 2` or `plus 1 2 3` are errors.
+An expression is read from left to right:
 
-Additionally, `(plus)`, i.e., a name in parentheses, is a prefix function, whatever its declared shape:
-`(+) 1 2` is `3`. (Same as in Haskell.)
+1. **A named function takes its arguments as single atoms**: literals, names, lambdas, or expressions in
+   parentheses. A name is just a value there, whatever its shape, so `numbers map squared` passes `squared` to
+   `map`, and `numbers fold + 0` passes `+`. If an expression ends before all arguments are there, the result is a
+   partial application: `plus 1`, `numbers map`, `(10 -)`.
+2. **After a value**, an infix or postfix name takes it as its left argument: `numbers map square sum` is
+   `sum (map numbers square)`. Any other atom is an argument for the value, which must be a function then
+   (functions are curried): `adder 40 2` is `(adder 40) 2`.
+3. **Operators bind like in math**, and named functions bind tighter than all operators. An operator's right operand
+   is everything up to the next operator that doesn't bind tighter. Its first character sets its level (like in
+   Scala), from loosest: `|`, `&`, `= ! < >`, `+ -`, `* / %`, all others (like `^`). So `1 + 2 * 3` is `7`,
+   `10 - 3 - 2` is `5`, `2 * numbers sum + 1` is `(2 * (numbers sum)) + 1`, and a user-defined `<>` binds like `<`.
+4. **Sections**: an expression that starts with a name that is missing its left argument is a function of that
+   argument: `% 2 == 0` is `\x -> x % 2 == 0`, and `map square sum` is `\xs -> xs map square sum`. A section in
+   parentheses after a value takes that value: `numbers (map square sum)`. Elsewhere, a missing left argument is an
+   error: `1 + * 2`.
+5. **The pipe** `x |> f a b` is `f x a b`: `x` becomes the first argument of `f`, whatever `f`'s shape. It binds
+   looser than all operators: `1 + 2 |> square` is `square (1 + 2)`. It's mainly for prefix functions:
+   `numbers sum |> intToStr |> printLine`.
+6. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis or the end of the line.
+   So `numbers map \x -> x * 2` works without parentheses, but `numbers map (\x -> x * 2) sum` needs them.
+7. **`;`** separates the steps of a sequence (`printLine "a" ; printLine "b"`) and binds loosest of all.
 
-Apart from the operator levels, evaluation is strictly left to right. Operators of the same level are
-left-associative: `10 - 3 - 2` is `5`. A section takes its parameter on the left of the whole expression:
-`* 2 + 1` is `x -> x * 2 + 1`, and `+ 1 * 2` is `x -> x + 2`.
+`(name)` is the function itself, whatever its shape: `(+) 1 2` is `3`, and `(plus2) |> f` passes `plus2` to `f`
+(without the parentheses, `plus2 |> f` would be a section).
 
 ### Examples
 
 ```
 1 + 2 * 3                                  # 7, operators bind like in math
-(1 + 2) * 3                                # 9
 numbers map square sum                     # sum (map numbers square)
 numbers map squared sum                    # the same, with the postfix squared passed as an argument
 numbers map square map square sum          # sum (map (map numbers square) square)
 numbers filter (% 2 == 0) map (* 10) sum   # sections as arguments
+numbers map \x -> x * 2                    # a lambda as the last argument
 numbers (map square sum)                   # a section is a reusable pipeline
 numbers sum |> intToStr |> printLine       # |> feeds prefix functions
 numbers |> map square |> sum               # |> also works with infix and postfix functions
-numbers map (map square) sum               # type error: `map square` is (List[Integer] -> List[Integer]), not (Integer -> Integer)
-1 upTo 15 mapToStr fizzBuzz joinedWith ", " |> printLine  # see examples/fizzbuzz.bhg
+numbers map (map square) sum               # type error: `map square` is (List[Integer] -> List[Integer])
+1 upTo 15 map fizzBuzz joinedWith ", " |> printLine  # see examples/fizzbuzz.bhg
 ```
 
-Sections and the pipe make it possible to write a whole definition as a pipeline:
+A function at the start of an expression takes the next atom as its argument (rule 1). To use a function value as the
+left argument of an infix function, pass it with `|>`:
 
 ```
-sumOfSquares:(List[Integer] _ -> Integer) = map square sum
-numbers sumOfSquares
-```
-
-A function at the start of an expression waits for its argument (rule 1). To use a function value as the left
-argument of an infix function, pass it with `|>`:
-
-```
-fwdCompose:(Integer -> Integer) f:(Integer -> Integer) _ g:(Integer -> Integer) = composition
-    composition:Integer x:Integer = g (f x)
+fwdCompose:(Integer -> Integer) f:(Integer -> Integer) _ g:(Integer -> Integer) = \x -> g (f x)
 
 inc fwdCompose twice                       # type error: `fwdCompose` is passed to `inc`
 inc |> fwdCompose twice                    # fwdCompose inc twice
 ```
 
-The `f g` question from the first attempt now has an answer that doesn't depend on types. With
-`g:Integer h:(Integer -> Integer) = h 41` (prefix), `g f` passes `f` to `g`, and `f g` passes `g` to `f`, which is a
-type error. Even if `g` was declared postfix (`h:(Integer -> Integer) _`), `f g` would pass `g` to `f`, because `f` is
-waiting (rule 1). Passing `f` to the postfix `g` is written `f |> g`.
-
-### Sequencing effects with `then`
-
-`then` is an ordinary infix function (`a then b` evaluates `a`, then `b`), so rule 1 applies to it, too:
-`printLine "a" then printLine "b"` means `(printLine "a" then printLine) "b"`. `then` returns the bare `printLine`
-after printing "a", which then takes `"b"`. The order is still right, but writing `a then (printLine "b")` says
-what is meant.
-
-### Where types are still used
-
-A bare name's shape comes from its declaration. Values that are not bare names (results of calls, expressions in
-parentheses, partial applications) get their shape from their type. That's needed to know that, e.g., `foo 40`
-returns a function, which then takes `2`. So the grammar is not context-free, but the parse is deterministic: there is
-never more than one candidate, and type checking happens after each step, not as a way to choose.
-
-With generics, the type of a call result can be a type variable that is not known yet. Such a value is treated as a
-non-function. In practice, type variables are bound by the arguments before the result is needed: in `id square 3`,
-`id` gets `square`, so its result is known to be `(Integer -> Integer)` and takes `3`.
+The `f g` question from the first attempt now has an answer that doesn't depend on types: if `f` is prefix, `f g`
+passes `g` to `f`. If `g` is postfix, `f g` still passes `g` to `f`, because `f` takes the next atom (rule 1).
+Passing `f` to the postfix `g` is written `f |> g`.
 
 The counterexample from the first attempt is no problem anymore: in `numbers map id`, `map` is infix, so `id` is its
 argument. That `id` could also take `numbers map` as its argument (both would type check) doesn't matter, because
 types never choose the parse.
+
+### Parsing before type checking
+
+The shapes come from the declarations, so the parser reads the headers of all definitions first, and then their
+bodies. It's a [Pratt parser](https://en.wikipedia.org/wiki/Operator-precedence_parser#Pratt_parsing): a prefix name
+starts an expression, an infix or postfix name continues it. The type checker runs afterwards and only checks the
+structure; it never changes it. Values that are not names (results of calls, lambdas, expressions in parentheses)
+have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 40` returns a function.
 
 ### Prior art
 
@@ -209,16 +183,14 @@ types never choose the parse.
   here, declaring the shapes per name removes the ambiguity.
 - [Agda](https://agda.readthedocs.io/en/latest/language/mixfix-operators.html) and Lean: mixfix operators like
   `if_then_else_`.
-- Haskell: infix operators by fixity, sections like `(+ 1)`, and `(+)` to use an operator as a prefix function.
-  Here, a section can be a whole chain, like `(% 3 == 0)`.
+- Haskell: infix operators by fixity, sections like `(+ 1)`, `(+)` to use an operator as a prefix function,
+  and lambdas that extend as far as possible. Here, a section can be a whole chain, like `(% 3 == 0)`.
 - F# and Elixir: the pipe operator `|>`. Like in Elixir, it fills the first parameter, so `x |> f a` is `f x a`.
 - [Smalltalk](https://en.wikipedia.org/wiki/Smalltalk): unary messages are postfix (`3 squared printString`), and
   binary operators are evaluated left to right without precedence (`1 + 2 * 3` is `9`). Behagolit used to do
   that, too, but now follows math for its operators.
 - [Prolog](https://www.swi-prolog.org/pldoc/man?predicate=op/3): `op/3` declares prefix, infix, or postfix operators
   per name, including words.
-- An early sketch of this repository wrote directional types as `f: res <- A <- B <- C`. The `_` in
-  `(A _ B -> C)` is the same idea, but it keeps the usual order of parameters.
 - [Uniform function call syntax](https://en.wikipedia.org/wiki/Uniform_function_call_syntax) in D and Nim:
   `numbers.map(square).sum()`.
 - Forth, Factor, Joy: postfix-only; the reader needs to know the arity of every word to see the structure.
@@ -226,25 +198,19 @@ types never choose the parse.
 
 ### Decisions
 
-- Operators bind like in math (`1 + 2 * 3` is `7`). Their level comes from their first character, so a
-  user-defined operator needs no precedence declaration. Named functions (also infix ones like `divisibleBy`)
-  bind tighter than all operators: `(from + 1) upTo to` needs its parentheses, and `not a == b` is `(not a) == b`.
+- At most one parameter on the left. That makes the parser a standard Pratt parser, and no program needed more.
+- The structure of an expression comes from the syntax alone. Types never decide it.
+- Operators bind like in math. Their level comes from their first character, so a user-defined operator needs no
+  precedence declaration. Named functions (also infix ones like `divisibleBy`) bind tighter than all operators:
+  `(from + 1) upTo to` needs its parentheses, and `not a == b` is `(not a) == b`.
 - Boolean operators are `&&` and `||` (not words), so they follow the operator rule, too.
-- Effects are counted where an expression is written, and happen when its value is first needed. Each written
-  occurrence of an effectful expression runs at most once (so arguments run once, and an effectful constant written
-  twice runs twice). Effect variables (`! e`) pass the effects of a function argument on. `map`, `filter` and
-  `fold` stay pure, because with lazy evaluation their function runs when (and if) an element is needed;
-  `forEach` runs effects in order.
-- Unions are strict: a `List` is not a `Node`. `U.match` takes one branch per option, in declaration order; a
-  branch gets the option's fields, or is a plain value for options without content.
-- A function returned by a call takes left arguments only if they're there, so sections only come from names
-  written in the expression.
-- Every definition needs a type annotation; there is no type inference.
 - A function value as the left argument of an infix function needs `|>` (`inc |> fwdCompose twice`). Passing functions
   to the right (`map`, `filter`, `fold`) is much more common, and rule 1 keeps that free of parentheses.
 - Sections don't need parentheses. That keeps one rule instead of two and allows point-free definitions like
   `sumOfSquares:(List[Integer] _ -> Integer) = map square sum`. A forgotten left argument still fails type checking,
   and the error says why the expression became a function.
+- Lambdas extend as far as possible, like in Haskell, so the common case (a lambda as the last argument, e.g., a
+  branch of `.match`) needs no parentheses.
 
 ### Is it good?
 

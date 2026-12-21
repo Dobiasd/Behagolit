@@ -1,6 +1,6 @@
-# Effects: `! Output` declares them, `then` orders them, `forEach` runs an effectful function on each element.
+# Effects: `! Output` declares them, `;` orders them, `forEach` runs an effectful function on each element.
 
-main:None ! Output = greet "Ada" then (printLine "Squares:") then (1 upTo 3 map square map intToStr forEach printLine)
+main:None ! Output = greet "Ada" ; printLine "Squares:" ; 1 upTo 3 map square map intToStr forEach printLine
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 
 square:Integer x:Integer = x * x

@@ -1,6 +1,6 @@
 """Turns source code into tokens.
 
-The layout (off-side rule) is handled here, too: every non-blank line ends with a `Semicolon`,
+The layout (off-side rule) is handled here, too: every non-blank line ends with a `LineEnd`,
 and indenting by 4 spaces opens a scope (`ScopeOpen`), dedenting closes it (`ScopeClose`).
 """
 
@@ -18,6 +18,8 @@ class Token:
     # The source position, only for error messages. It does not take part in comparisons.
     line: int = field(default=0, compare=False, repr=False, kw_only=True)
     column: int = field(default=0, compare=False, repr=False, kw_only=True)
+    # The column after the token, so that error messages can show the source of an expression.
+    end: int = field(default=0, compare=False, repr=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -106,8 +108,23 @@ class Hole(Token):
 
 
 @dataclass(frozen=True)
-class Semicolon(Token):
+class LineEnd(Token):
     """End of a line."""
+
+
+@dataclass(frozen=True)
+class Sequence(Token):
+    """`;`: `a ; b` evaluates `a`, then `b`."""
+
+
+@dataclass(frozen=True)
+class Backslash(Token):
+    """`\\`, which starts a lambda: `\\x -> x * 2`."""
+
+
+@dataclass(frozen=True)
+class Pipe(Token):
+    """`|>`: `x |> f a` is `f x a`."""
 
 
 @dataclass(frozen=True)
@@ -126,7 +143,7 @@ TOKEN_PATTERN = re.compile(r"""
   | (?P<string>"(?:[^"\\]|\\.)*")
   | (?P<integer>\d+)
   | (?P<word>[A-Za-z_][A-Za-z0-9_.]*)
-  | (?P<punctuation>:=|[()\[\],:])
+  | (?P<punctuation>:=|[()\[\],:;\\])
   | (?P<symbol>[-+*/%<>=!&|^~?@$]+)
 """, re.VERBOSE)
 
@@ -137,7 +154,7 @@ OPERATOR_CHARACTERS = "-+*/%<>=!&|^~?@$"
 SYMBOLS: Dict[str, Callable[..., Token]] = {
     "(": LeftParenthesis, ")": RightParenthesis, "[": LeftBracket, "]": RightBracket,
     ",": Comma, ":": Colon, "=": Assignment, ":=": ColonEqual, "!": Bang,
-    "->": Arrow, "|": VerticalBar,
+    "->": Arrow, "|": VerticalBar, ";": Sequence, "\\": Backslash, "|>": Pipe,
 }
 
 WORDS: Dict[str, Callable[..., Token]] = {
@@ -155,7 +172,7 @@ def lex_line(text: str, line: int) -> List[Token]:
         match = TOKEN_PATTERN.match(text, pos)
         if match is None:
             raise ParseException(f"Unexpected character: {text[pos]}", line, column=pos + 1)
-        position = {"line": line, "column": pos + 1}
+        position = {"line": line, "column": pos + 1, "end": match.end() + 1}
         pos = match.end()
         kind, lexeme = match.lastgroup, match.group()
         if kind == "string":
@@ -178,7 +195,7 @@ def is_operator(name: str) -> bool:
 def operator_precedence(name: str) -> Optional[int]:
     """Operators bind tighter the higher their level, which comes from their first character (like in Scala).
     Names that are not operators (like `map`) bind tighter than all operators."""
-    if not is_operator(name) or name == "|>":
+    if not is_operator(name):
         return None
     levels = {"|": 1, "&": 2, "=": 3, "!": 3, "<": 3, ">": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5}
     return levels.get(name[0], 6)
@@ -207,6 +224,6 @@ def lex(source: str) -> List[Token]:
             tokens += [ScopeClose(line=line) for _ in range(level - new_level)]
         level = new_level
         tokens += line_tokens
-        tokens.append(Semicolon(line=line, column=len(text) + 1))
+        tokens.append(LineEnd(line=line, column=len(text) + 1, end=len(text) + 1))
     tokens += [ScopeClose(line=len(source.split("\n"))) for _ in range(level)]
     return tokens

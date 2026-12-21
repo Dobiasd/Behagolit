@@ -1,0 +1,5 @@
+# The list functions of the prelude.
+
+main:None ! Output = show (1 upTo 5) ; show (1 upTo 10 filter (% 2 == 0) map (* 10)) ; show (1 upTo 5 take 2) ; show (1 upTo 5 drop 3) ; show (1 upTo 2 append (5 upTo 6)) ; show (1 upTo 4 reverse) ; show (3 prepend Empty) ; printLine (intToStr (1 upTo 7 length)) ; printLine (ifElse (Empty isEmpty) "empty" "not empty") ; printLine (1 upTo 5 fold (*) 1 |> intToStr)
+
+show:None ! Output xs:List[Integer] = "[" ++ (xs map intToStr joinedWith ", ") ++ "]" |> printLine

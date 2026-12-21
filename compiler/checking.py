@@ -1,0 +1,369 @@
+"""The type checker. It runs after parsing, so it never decides how an expression is structured.
+
+Types are compared by unification: the type checker uses flexible type variables for the types it has yet to find
+out (the type variables of a generic function at each use, and the parameters of lambdas without annotations).
+A function without an effect fits where a function with that effect is expected (not the other way around).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+
+from .errors import BehagolitError, TypeCheckException
+from .syntax import Type, TypeName, TypeVariable, FunctionType, Expression, Literal, Variable, Call, Lambda, \
+    Sequence, Definition, TypeDefinitions, Position, INTEGER, STRING, BOOLEAN, NONE, BUILT_IN_TYPES, \
+    SECTION_PARAMETER, is_effect_variable, is_flexible, type_to_str, type_variables, substitute, type_names, \
+    effects_to_str, function_type
+
+Effects = FrozenSet[str]
+
+
+class TypeContext:
+    def __init__(self) -> None:
+        self.bindings: Dict[str, Type] = {}
+        # Flexible effect variables only grow: each one is bound to the effects passed in so far.
+        self.effect_bindings: Dict[str, Effects] = {}
+        self.counter = 0
+
+    def snapshot(self) -> Tuple[Dict[str, Type], Dict[str, Effects]]:
+        return dict(self.bindings), dict(self.effect_bindings)
+
+    def restore(self, snapshot: Tuple[Dict[str, Type], Dict[str, Effects]]) -> None:
+        self.bindings, self.effect_bindings = dict(snapshot[0]), dict(snapshot[1])
+
+    def fresh(self) -> TypeVariable:
+        self.counter += 1
+        return TypeVariable(f"?{self.counter}", flexible=True)
+
+    def instantiate(self, t: Type, generic: FrozenSet[str]) -> Tuple[Type, Dict[str, Type]]:
+        """Replaces the given type and effect variables with fresh flexible ones."""
+        mapping: Dict[str, Type] = {name: self.fresh() for name in sorted(generic)}
+        return substitute(t, mapping), mapping
+
+    def resolve(self, t: Type) -> Type:
+        """Follows the bindings of a flexible variable (only at the top level)."""
+        while isinstance(t, TypeVariable) and t.flexible and t.name in self.bindings:
+            t = self.bindings[t.name]
+        return t
+
+    def resolve_effects(self, effects: Effects, keep_open: bool = False) -> Effects:
+        """Replaces flexible effect variables by what they are bound to. Open ones (which may still grow)
+        are kept only if `keep_open`."""
+        result: Set[str] = set()
+        for effect in effects:
+            if is_flexible(effect):
+                result |= self.resolve_effects(self.effect_bindings.get(effect, frozenset()), keep_open)
+                if keep_open:
+                    result.add(effect)
+            else:
+                result.add(effect)
+        return frozenset(result)
+
+    def zonk(self, t: Type) -> Type:
+        """Applies all bindings, also nested ones."""
+        t = self.resolve(t)
+        if isinstance(t, TypeName):
+            return TypeName(t.name, tuple(map(self.zonk, t.args)))
+        if isinstance(t, FunctionType):
+            return FunctionType(self.zonk(t.param), self.zonk(t.result), self.resolve_effects(t.effects, True))
+        return t
+
+    def show(self, t: Type) -> str:
+        return type_to_str(self.zonk(t))
+
+    def fits(self, actual: Type, expected: Type) -> bool:
+        """Checks (and binds flexible variables), undoing the bindings if it does not fit."""
+        snapshot = self.snapshot()
+        if self._fits(actual, expected):
+            return True
+        self.restore(snapshot)
+        return False
+
+    def fits_effects(self, actual: Effects, expected: Effects) -> bool:
+        """`actual` effects are allowed where `expected` ones are, maybe by growing a flexible variable of
+        `expected`."""
+        missing = self.resolve_effects(actual) - self.resolve_effects(expected)
+        if not missing:
+            return True
+        open_variables = sorted(e for e in self.resolve_effects(expected, keep_open=True) if is_flexible(e))
+        if not open_variables:
+            return False
+        variable = open_variables[0]
+        self.effect_bindings[variable] = self.effect_bindings.get(variable, frozenset()) | missing
+        return True
+
+    def occurs(self, var: TypeVariable, t: Type) -> bool:
+        t = self.resolve(t)
+        if t == var:
+            return True
+        if isinstance(t, TypeName):
+            return any(self.occurs(var, a) for a in t.args)
+        if isinstance(t, FunctionType):
+            return self.occurs(var, t.param) or self.occurs(var, t.result)
+        return False
+
+    def bind(self, var: TypeVariable, t: Type) -> bool:
+        if self.occurs(var, t):
+            return False
+        self.bindings[var.name] = t
+        return True
+
+    def _fits(self, actual: Type, expected: Type) -> bool:
+        actual, expected = self.resolve(actual), self.resolve(expected)
+        if actual == expected:
+            return True
+        if isinstance(expected, TypeVariable) and expected.flexible:
+            return self.bind(expected, actual)
+        if isinstance(actual, TypeVariable) and actual.flexible:
+            return self.bind(actual, expected)
+        if isinstance(actual, TypeName) and isinstance(expected, TypeName):
+            # Type arguments must be the same (invariant).
+            return actual.name == expected.name and len(actual.args) == len(expected.args) \
+                and all(self._fits(a, e) and self._fits(e, a) for a, e in zip(actual.args, expected.args))
+        if isinstance(actual, FunctionType) and isinstance(expected, FunctionType):
+            # Parameters first: they can bind effect variables that the effects are compared with.
+            return self._fits(expected.param, actual.param) and self._fits(actual.result, expected.result) \
+                and self.fits_effects(actual.effects, expected.effects)
+        return False
+
+
+@dataclass(frozen=True)
+class Entry:
+    """What the type checker knows about a name: its type, the type variables to instantiate at each use
+    (if it's generic), and the effects of using it (an effectful constant like `readLine` has them)."""
+    type: Type
+    generic: FrozenSet[str] = frozenset()
+    effects: Effects = frozenset()
+
+
+class Environment:
+    def __init__(self, names: Dict[str, Entry], parent: Optional[Environment] = None) -> None:
+        self.names = names
+        self.parent = parent
+
+    def lookup(self, name: str) -> Entry:
+        env: Optional[Environment] = self
+        while env is not None:
+            if name in env.names:
+                return env.names[name]
+            env = env.parent
+        raise TypeCheckException(f"Unknown name `{name}`.")
+
+
+def entry(definition: Definition, rigid: FrozenSet[str]) -> Entry:
+    """The type variables of an enclosing definition are fixed (rigid) inside it, all others are generic."""
+    if definition.params:
+        return Entry(definition.type, type_variables(definition.type) - rigid)
+    t = definition.result_type
+    return Entry(t, (type_variables(t) | {e for e in definition.effects if is_effect_variable(e)}) - rigid,
+                 definition.effects)
+
+
+def entries(definitions: Dict[str, Definition], rigid: FrozenSet[str]) -> Dict[str, Entry]:
+    return {name: entry(d, rigid) for name, d in definitions.items()}
+
+
+def literal_type(value: object) -> Type:
+    if value is None:
+        return NONE
+    if isinstance(value, bool):
+        return BOOLEAN
+    if isinstance(value, int):
+        return INTEGER
+    return STRING
+
+
+def error_at(message: str, position: Position) -> TypeCheckException:
+    return TypeCheckException(message, position=position)
+
+
+class Checker:
+    def __init__(self, types: TypeDefinitions) -> None:
+        self.types = types
+
+    def check_exists(self, t: Type, line: Optional[int] = None) -> None:
+        for named in type_names(t):
+            if named.name in BUILT_IN_TYPES:
+                expected_args = 0
+            elif named.name in self.types:
+                expected_args = len(self.types[named.name].params)
+            else:
+                raise TypeCheckException(f"Unknown type `{named.name}`.", line)
+            if expected_args != len(named.args):
+                raise TypeCheckException(
+                    f"`{named.name}` needs {expected_args} type arguments, but got {len(named.args)}.", line)
+
+    def check_type_definitions(self) -> None:
+        for td in self.types.values():
+            if td.name in BUILT_IN_TYPES:
+                raise TypeCheckException(f"The type `{td.name}` is built in.", td.line)
+            for constructor in td.constructors:
+                for field_name, field_type in constructor.fields:
+                    self.check_exists(field_type, td.line)
+                    unknown = type_variables(field_type) - set(td.params)
+                    if unknown:
+                        raise TypeCheckException(
+                            f"Unknown type variable `{sorted(unknown)[0]}` in `{td.name}`. "
+                            f"Declare it like `{td.name}[{', '.join(td.params + sorted(unknown))}]`.", td.line)
+
+    def check_definition(self, definition: Definition, env: Environment, rigid: FrozenSet[str]) -> None:
+        try:
+            self._check_definition(definition, env, rigid)
+        except BehagolitError as e:
+            e.locate(definition.line, definition.name)
+            raise
+
+    def _check_definition(self, definition: Definition, env: Environment, outer_rigid: FrozenSet[str]) -> None:
+        for param in definition.params:
+            assert param.type is not None
+            self.check_exists(param.type)
+        self.check_exists(definition.result_type)
+        rigid = outer_rigid | type_variables(definition.type)
+        param_variables = frozenset().union(*(type_variables(p.type) for p in definition.params if p.type))
+        for effect in definition.effects:
+            if is_effect_variable(effect) and effect not in param_variables | outer_rigid:
+                raise TypeCheckException(
+                    f"The effect variable `{effect}` must stand for the effects of a parameter, "
+                    f"like `e` in `f:(a -> b ! e)`.")
+        if definition.body is None:
+            return
+        inner = Environment({p.name: Entry(p.type) for p in definition.params if p.type}, env)
+        local = Environment(entries(definition.where, rigid), inner)
+        for sub_definition in definition.where.values():
+            self.check_definition(sub_definition, local, rigid)
+        context = TypeContext()
+        body_type, effects = ExpressionChecker(self, context).infer(definition.body, local, definition.result_type)
+        if not context.fits(body_type, definition.result_type):
+            message = f"`{definition.name}` should be {type_to_str(definition.result_type)}, " \
+                      f"but `{definition.body.source}` is {context.show(body_type)}."
+            raise error_at(message + section_explanation(definition.body, definition.result_type),
+                           definition.body.position)
+        undeclared = context.resolve_effects(effects) - definition.effects
+        if undeclared:
+            shown = ", ".join(sorted(undeclared))
+            raise TypeCheckException(
+                f"`{definition.name}` has the effect{'s' if len(undeclared) > 1 else ''} {shown}, but does not "
+                f"declare {'them' if len(undeclared) > 1 else 'it'}. Write `! {shown}` after its type.")
+
+
+def rename_effect(effect: str, mapping: Dict[str, Type]) -> str:
+    replacement = mapping.get(effect)
+    return replacement.name if isinstance(replacement, TypeVariable) else effect
+
+
+def section_explanation(exp: Expression, expected: Type) -> str:
+    """Why an expression is a function, if a non-function is expected."""
+    if isinstance(exp, Lambda) and exp.params[0].name == SECTION_PARAMETER and not isinstance(expected, FunctionType):
+        name = exp.source.split()[0] if exp.source else "it"
+        return f" (It starts with `{name}`, which is missing its left argument, so it is a function of that argument.)"
+    return ""
+
+
+class ExpressionChecker:
+    def __init__(self, checker: Checker, context: TypeContext) -> None:
+        self.checker = checker
+        self.context = context
+
+    def infer(self, exp: Expression, env: Environment, hint: Optional[Type] = None) -> Tuple[Type, Effects]:
+        """The type of an expression and the effects of evaluating it.
+        `hint` is the type that is expected, which gives the parameters of a lambda their types."""
+        if isinstance(exp, Literal):
+            return literal_type(exp.value), frozenset()
+        if isinstance(exp, Variable):
+            try:
+                found = env.lookup(exp.name)
+            except TypeCheckException as e:
+                raise error_at(e.message, exp.position) from None
+            t, mapping = self.context.instantiate(found.type, found.generic)
+            return t, frozenset(rename_effect(e, mapping) for e in found.effects)
+        if isinstance(exp, Lambda):
+            return self.infer_lambda(exp, env, hint)
+        if isinstance(exp, Sequence):
+            _, first_effects = self.infer(exp.first, env)
+            t, second_effects = self.infer(exp.second, env, hint)
+            return t, first_effects | second_effects
+        if isinstance(exp, Call):
+            return self.infer_call(exp, env)
+        raise TypeCheckException(f"Unknown expression {exp}.")
+
+    def infer_lambda(self, exp: Lambda, env: Environment, hint: Optional[Type]) -> Tuple[Type, Effects]:
+        expected = self.context.zonk(hint) if hint is not None else None
+        param_types: List[Type] = []
+        for param in exp.params:
+            expected_param: Optional[Type] = None
+            if isinstance(expected, FunctionType):
+                expected_param, expected = expected.param, self.context.resolve(expected.result)
+            else:
+                expected = None
+            if param.type is not None:
+                self.checker.check_exists(param.type)
+                param_types.append(param.type)
+            else:
+                param_types.append(expected_param if expected_param is not None else self.context.fresh())
+        inner = Environment({p.name: Entry(t) for p, t in zip(exp.params, param_types)}, env)
+        body_type, effects = self.infer(exp.body, inner, expected)
+        # Creating a lambda has no effects. They happen when it's called.
+        return function_type(param_types, body_type, effects), frozenset()
+
+    def infer_call(self, exp: Call, env: Environment) -> Tuple[Type, Effects]:
+        function, effects = self.infer(exp.function, env)
+        for arg in exp.args:
+            function = self.context.resolve(function)
+            if isinstance(function, TypeVariable) and function.flexible:
+                # A function whose type is not known yet, like a parameter of a lambda.
+                param, result, effect = self.context.fresh(), self.context.fresh(), self.context.fresh()
+                self.context.bind(function, FunctionType(param, result, frozenset({effect.name})))
+                function = self.context.resolve(function)
+            if not isinstance(function, FunctionType):
+                raise error_at(
+                    f"`{exp.function.source}` is applied to too many arguments: "
+                    f"`{exp.source}` has {len(exp.args)} arguments.", arg.position)
+            arg_type, arg_effects = self.infer_argument(arg, env, function.param)
+            if not self.context.fits(arg_type, function.param):
+                raise error_at(
+                    f"Argument `{arg.source}` of type {self.context.show(arg_type)} does not fit parameter of type "
+                    f"{self.context.show(function.param)} of `{exp.function.source}`."
+                    + section_explanation(arg, self.context.resolve(function.param)),
+                    arg.position)
+            effects |= arg_effects | function.effects
+            function = function.result
+        return function, effects
+
+
+    def infer_argument(self, arg: Expression, env: Environment, param: Type) -> Tuple[Type, Effects]:
+        """A lambda is checked with the type of the parameter, so its parameters get their types from there. If that
+        fails, its type on its own tells better what's wrong, e.g., for the section `(map square)` passed where an
+        `(Integer -> Integer)` is expected."""
+        snapshot = self.context.snapshot()
+        try:
+            return self.infer(arg, env, param)
+        except TypeCheckException:
+            if not isinstance(arg, Lambda):
+                raise
+            self.context.restore(snapshot)
+            try:
+                return self.infer(arg, env)
+            except TypeCheckException:
+                pass
+            self.context.restore(snapshot)
+            return self.infer(arg, env, param)
+
+
+def check_program(definitions: Dict[str, Definition], types: TypeDefinitions, env: Environment) -> Environment:
+    """Checks the definitions of a program. Returns the environment with them, for checking expressions later."""
+    checker = Checker(types)
+    checker.check_type_definitions()
+    global_env = Environment(entries(definitions, frozenset()), env)
+    for definition in definitions.values():
+        checker.check_definition(definition, global_env, frozenset())
+    return global_env
+
+
+def check_expression(exp: Expression, types: TypeDefinitions, env: Environment) -> Tuple[str, Effects]:
+    context = TypeContext()
+    t, effects = ExpressionChecker(Checker(types), context).infer(exp, env)
+    return context.show(t), context.resolve_effects(effects)
+
+
+__all__ = ["check_program", "check_expression", "Environment", "Entry", "entries", "effects_to_str"]

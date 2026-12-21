@@ -1,51 +1,142 @@
+"""Runs a program: lexing, parsing, type checking, evaluation."""
+
+import io as python_io
+import sys
+import threading
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, TextIO, TypeVar
 
-from .built_ins import default_environment
+from . import built_ins
+from .checking import Environment as TypeEnvironment, Entry, check_program, check_expression, entries
 from .errors import BehagolitError
-from .expressions import Definition, Expression, Variable
-from .interpreting import Environment, bind_definitions, evaluate, global_environment, to_python
+from .evaluating import Environment, with_definitions, evaluate
 from .lexing import lex
-from .parsing import parse, parse_expression
-from .type_checking import TypeDefinitions
-from .ubiquefix import check_types, check_expression
+from .parsing import Scope, parse, parse_expression, shape_of
+from .syntax import Definition, Expression, TypeDefinitions, describe, effects_to_str
+from .values import Value
 
 PRELUDE_PATH = Path(__file__).parent / "prelude.bhg"
 
+R = TypeVar("R")
+
+
+@dataclass
+class Program:
+    definitions: Dict[str, Definition]
+    types: TypeDefinitions
+    scope: Scope
+    type_env: TypeEnvironment
+    prelude_definitions: Dict[str, Definition]
+
 
 @lru_cache(maxsize=1)
-def prelude() -> Tuple[Dict[str, Definition], TypeDefinitions]:
-    """The resolved definitions and the types of the standard library."""
-    definitions, types = parse(lex(PRELUDE_PATH.read_text(encoding="utf-8")))
-    try:
-        return check_types(definitions, types), types
-    except BehagolitError as e:
-        raise RuntimeError(f"Error in the prelude: {e}") from e
+def built_in_definitions() -> Dict[str, Definition]:
+    return built_ins.built_ins()
 
 
-def load(source: str) -> Tuple[Dict[str, Definition], Dict[str, Definition], TypeDefinitions]:
-    """Parses and type checks a program. Returns its resolved definitions,
-    the prelude definitions it can use, and all type definitions."""
-    prelude_definitions, prelude_types = prelude()
-    user_definitions, user_types = parse(lex(source), prelude_types)
-    for name in user_types.keys() & prelude_types.keys():
-        raise BehagolitError(f"The type `{name}` is already defined in the prelude.")
-    types = prelude_types | user_types
-    return check_types(user_definitions, types, prelude_definitions), prelude_definitions, types
+@lru_cache(maxsize=1)
+def prelude() -> Program:
+    """The parsed and checked standard library."""
+    definitions = built_in_definitions()
+    scope = Scope(shape_of(definitions))
+    type_env = TypeEnvironment(entries(definitions, frozenset()))
+    return load(PRELUDE_PATH.read_text(encoding="utf-8"), scope, type_env, {}, {})
 
 
-def run_source(source: str, expression: Optional[str] = None) -> object:
-    """Evaluates `expression` (or `main`, if not given) in the context of the program `source`.
-    Returns the result as plain Python data."""
-    resolved, prelude_definitions, types = load(source)
-    if expression is None:
-        if "main" not in resolved:
-            raise BehagolitError("The program has no `main`.")
-        exp: Expression = Variable("main")
-    else:
-        exp = check_expression(parse_expression(lex(expression)), resolved, types, prelude_definitions).exp
+def load(source: str, scope: Scope, type_env: TypeEnvironment, known_types: TypeDefinitions,
+         prelude_definitions: Dict[str, Definition]) -> Program:
+    definitions, types = parse(source, lex(source), scope)
+    for name in types.keys() & known_types.keys():
+        raise BehagolitError(f"The type `{name}` is already defined in the prelude.", types[name].line)
+    all_types = known_types | types
+    checked = check_program(definitions, all_types, type_env)
+    return Program(definitions, all_types, Scope(shape_of(definitions), scope), checked, prelude_definitions)
+
+
+def load_program(source: str) -> Program:
+    """Parses and type checks a program, which can use the prelude."""
+    base = prelude()
+    return load(source, base.scope, base.type_env, base.types, base.definitions)
+
+
+def environment(program: Program) -> Environment:
     # The prelude has its own environment, so a program's definitions do not change what the prelude uses.
-    env = Environment({}, global_environment(default_environment() | prelude_definitions))
-    bind_definitions(resolved, env)
-    return to_python(evaluate(exp, env))
+    prelude_env = with_definitions(program.prelude_definitions,
+                                   with_definitions(built_in_definitions(), Environment({})))
+    return with_definitions(program.definitions, prelude_env)
+
+
+def with_big_stack(function: Callable[[], R]) -> R:
+    """The interpreter is recursive, so deep recursion in a program needs a big Python stack."""
+    result: list[R] = []
+    error: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            result.append(function())
+        except BaseException as e:
+            error.append(e)
+
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1_000_000)
+    threading.stack_size(512 * 1024 * 1024)
+    try:
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join()
+    finally:
+        threading.stack_size(0)
+        sys.setrecursionlimit(old_limit)
+    if error:
+        if isinstance(error[0], RecursionError):
+            raise BehagolitError("The recursion is too deep.")
+        raise error[0]
+    return result[0]
+
+
+def run_source(source: str, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> None:
+    """Runs the `main` of a program."""
+    program = load_program(source)
+    if "main" not in program.definitions:
+        raise BehagolitError("The program has no `main`.")
+    built_ins.io = built_ins.IO(stdin or sys.stdin, stdout or sys.stdout)
+    try:
+        with_big_stack(lambda: environment(program).lookup("main"))
+    finally:
+        built_ins.io = built_ins.IO(sys.stdin, sys.stdout)
+
+
+def run_to_string(source: str, stdin: str = "") -> str:
+    """Runs a program with the given input and returns its output."""
+    output = python_io.StringIO()
+    run_source(source, python_io.StringIO(stdin), output)
+    return output.getvalue()
+
+
+def parse_in(source: str, expression: str) -> Expression:
+    """Parses an expression that can use the names of a program."""
+    return parse_expression(expression, load_program(source).scope)
+
+
+def describe_in(source: str, expression: str) -> str:
+    """Shows how an expression is parsed, e.g., `(+ 1 (* 2 3))` for `1 + 2 * 3`."""
+    return describe(parse_in(source, expression))
+
+
+def type_in(source: str, expression: str) -> str:
+    """The type (and the effects) of an expression in a program."""
+    program = load_program(source)
+    t, effects = check_expression(parse_expression(expression, program.scope), program.types, program.type_env)
+    return t + effects_to_str(effects)
+
+
+def evaluate_in(source: str, expression: str) -> Value:
+    program = load_program(source)
+    exp = parse_expression(expression, program.scope)
+    check_expression(exp, program.types, program.type_env)
+    return with_big_stack(lambda: evaluate(exp, environment(program)))
+
+
+__all__ = ["run_source", "run_to_string", "describe_in", "type_in", "evaluate_in", "Entry"]
