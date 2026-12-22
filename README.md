@@ -30,18 +30,22 @@ main:None ! Output = 1 upTo 4 map square sum |> intToStr |> printLine
 square:Integer x:Integer = x * x
 ```
 
-`upTo`, `map` and `sum` come from the [prelude](compiler/prelude.bhg), where they are defined like this:
+`upTo`, `map` and `sum` come from the [prelude](compiler/prelude.bhg), where they are defined like this (`map` a bit
+simpler here; the prelude's version needs no stack for long lists):
 
 ```
 List[a] := Empty | Node head:a tail:List[a]
 
-map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Node (f x) (rest map f)
+map:List[b] ! e xs:List[a] _ f:(a -> b ! e) =
+    | xs is Node x rest -> Node (f x) (rest map f)
+    | else -> Empty
 
 sum:Integer xs:List[Integer] _ = xs fold + 0
 ```
 
 The `_` marks where the function name stands among its parameters, so `map` is used infix (`xs map f`) and `sum`
-postfix (`xs sum`). `|>` passes a value to a prefix function. Operators (names made of symbols, like `+`,
+postfix (`xs sum`). `| xs is Node x rest -> ...` is the case of a guard for a list that is not empty, with its first
+element `x` and the `rest`. `|>` passes a value to a prefix function. Operators (names made of symbols, like `+`,
 `&&`, `++`, or your own `<>`) bind like in math (`1 + 2 * 3` is `7`); their first character sets the level. Named
 functions bind tighter than operators. `\x rest -> ...` is a lambda. See [Ubiquefix notation](Ubiquefix.md) for the
 rules.
@@ -158,7 +162,9 @@ function it's defined in, for sub-definitions); one with effects runs again at e
 A lowercase name after `!` is an effect variable. It stands for the effects of a function passed in:
 
 ```
-map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Node (f x) (rest map f)
+map:List[b] ! e xs:List[a] _ f:(a -> b ! e) =
+    | xs is Node x rest -> Node (f x) (rest map f)
+    | else -> Empty
 ```
 
 So `xs map square` has no effects, and `xs map shout` has whatever `shout` has. `filter`, `fold` and `forEach`
