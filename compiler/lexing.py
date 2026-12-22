@@ -159,7 +159,7 @@ TOKEN_PATTERN = re.compile(r"""
     (?P<space>\s+)
   | (?P<comment>\#.*)
   | (?P<string>"(?:[^"\\]|\\.)*")
-  | (?P<integer>\d+)
+  | (?P<integer>\d+(?:_\d+)*)
   | (?P<word>[A-Za-z_][A-Za-z0-9_.]*)
   | (?P<punctuation>:=|[()\[\],:;\\])
   | (?P<symbol>[-+*/%<>=!&|^~?@$]+)

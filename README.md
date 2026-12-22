@@ -21,6 +21,8 @@ Everything here is experimental, intended for my learning and entertainment, and
 - Everything is an expression. Definitions are immutable.
 - The potential side effects of a function are reflected in its type.
 - Evaluation is strict, so effects happen in the order they are written.
+- No methods: types are just data, and all functions are free functions. `xs map f` reads like a method call, but
+  `map` is found by its name alone, never through the type of `xs`, so it's always clear which function is meant.
 
 ## Example
 
@@ -183,7 +185,7 @@ work the same way.
 
 ## Lists and strings
 
-`[1, 2, 3]` is a list (`Node 1 (Node 2 (Node 3 Empty))`). The [prelude](compiler/prelude.bhg) has the usual list
+Integers can group their digits with `_`: `1_000_000`. `[1, 2, 3]` is a list (`Node 1 (Node 2 (Node 3 Empty))`). The [prelude](compiler/prelude.bhg) has the usual list
 functions (`map`, `filter`, `fold`, `take`, `drop`, `takeWhile`, `any`, `all`, `contains`, `at`, `sorted`, `sortBy`,
 `maximum`, ...). `==` and `<` (and `!=`, `>`, `<=`, `>=`) work for values of any type, as long as both sides have the
 same type: numbers and strings as usual, lists like words in a dictionary, and the values of other types by their
