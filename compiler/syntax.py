@@ -200,12 +200,55 @@ class Guard(Expression):
 
 
 @dataclass(frozen=True)
-class Pattern(Expression):
-    """`subject is Constructor name1 name2`, as the condition of a case of a guard: true if `subject` was made with
-    `Constructor`. The value of the case can use its fields by the names (if they are given)."""
-    subject: Expression
+class ConstructorPattern:
+    """`Constructor field1 field2` in a pattern: matches a value made with `Constructor` whose fields match. A field
+    is a name (which matches anything, and names it), `_` (matches anything), a literal (matches an equal value), or
+    a constructor pattern. Without fields, it matches any value made with the constructor."""
     constructor: str
-    names: Tuple[str, ...]
+    fields: Tuple[PatternField, ...]
+    position: Position
+    source: str
+
+
+@dataclass(frozen=True)
+class LiteralPattern:
+    value: Union[int, str, bool]
+    position: Position
+
+
+WILDCARD = "_"
+
+PatternField = Union[str, ConstructorPattern, LiteralPattern]
+
+
+def pattern_names(pattern: ConstructorPattern) -> List[str]:
+    """The names a pattern gives to (parts of) the value, in order."""
+    names: List[str] = []
+    for f in pattern.fields:
+        if isinstance(f, ConstructorPattern):
+            names.extend(pattern_names(f))
+        elif isinstance(f, str) and f != WILDCARD:
+            names.append(f)
+    return names
+
+
+def describe_pattern(pattern: PatternField, nested: bool = False) -> str:
+    if isinstance(pattern, str):
+        return pattern
+    if isinstance(pattern, LiteralPattern):
+        return describe(Literal(pattern.value))
+    if not pattern.fields:
+        return pattern.constructor
+    text = " ".join([pattern.constructor, *(describe_pattern(f, True) for f in pattern.fields)])
+    return f"({text})" if nested else text
+
+
+@dataclass(frozen=True)
+class Pattern(Expression):
+    """`subject is Constructor field1 field2`, as the condition of a case of a guard: true if `subject` matches the
+    pattern. The value of the case can use the names of the pattern."""
+    subject: Expression
+    pattern: ConstructorPattern
 
 
 SECTION_PARAMETER = "#"
@@ -230,7 +273,7 @@ def describe(exp: Expression) -> str:
     if isinstance(exp, Let):
         return f"({exp.name} = {describe(exp.value)} ; {describe(exp.body)})"
     if isinstance(exp, Pattern):
-        return " ".join([describe(exp.subject), "is", exp.constructor, *exp.names])
+        return f"{describe(exp.subject)} is {describe_pattern(exp.pattern)}"
     if isinstance(exp, Guard):
         cases = " ".join(f"| {describe(c)} -> {describe(v)}" for c, v in exp.cases)
         return f"({cases} | else -> {describe(exp.otherwise)})"

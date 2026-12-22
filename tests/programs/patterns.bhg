@@ -1,0 +1,29 @@
+# Nested patterns, `_` and literals. A case whose outer constructor matches but whose inner part doesn't is skipped.
+
+Shape := Circle radius:Integer | Rectangle width:Integer height:Integer | Dot
+
+firstTwo:String xs:List[Shape] _ =
+    | xs is [Circle a, Circle b] -> "two circles: " ++ (a + b) show
+    | xs is Node (Circle r) _ -> "a circle first, radius " ++ r show
+    | xs is Node (Rectangle w 1) _ -> "a thin rectangle first, " ++ w show ++ " long"
+    | xs is Node Dot (Node Dot _) -> "two dots first"
+    | xs is Node _ Empty -> "just one"
+    | else -> "something else"
+
+command:String words:List[String] _ =
+    | words is ["add", x, y] -> x ++ " + " ++ y
+    | words is Node "say" rest -> rest joinedWith " "
+    | words is [] -> "nothing"
+    | else -> "unknown"
+
+main:None ! Output =
+    [Circle 1, Circle 2] firstTwo |> printLine
+    [Circle 3, Dot] firstTwo |> printLine
+    [Rectangle 5 1, Dot] firstTwo |> printLine
+    [Rectangle 5 2, Dot] firstTwo |> printLine
+    [Dot, Dot, Circle 1] firstTwo |> printLine
+    [Rectangle 5 2] firstTwo |> printLine
+    ["add", "1", "2"] command |> printLine
+    ["add", "1"] command |> printLine
+    ["say", "hello", "world"] command |> printLine
+    [] command |> printLine

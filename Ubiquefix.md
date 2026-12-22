@@ -179,7 +179,9 @@ An expression is read from left to right:
     A named step can't be the last one (nothing would use it).
 12. **Patterns**: a case of a guard can tell the options of a type apart: `| xs is Node x rest -> x + 1`. The case
     matches if `xs` was made with `Node`, and its value can use the fields by the names after the constructor (all of
-    them, or none: `| v is Error -> true`). The fields are not patterns themselves; nested cases do that.
+    them, or none: `| v is Error -> true`). A field can also be `_` (anything), a literal (an equal value), or a
+    pattern itself, in parentheses if it has fields: `| expr is Lst [Sym "define", Sym name, value]`, where `[a, b]`
+    is a list of exactly these elements. The names of a pattern are all different.
     `T.match` is still there for handling every option (its type checks that none is missing); `is` is for when only
     some options matter, and the `else` case covers the others.
 13. **Blocks**: a value after `->` (of a case, or of a lambda) that starts on the next line is a block. Its lines are
@@ -372,8 +374,8 @@ The [tiny Scheme](examples/scheme/main.bhg) and the [HackerRank tasks](examples/
 - The conversions `strToInt` and `intToStr` are prefix, but are mostly used at the end of a pipeline:
   `readLine |> strToInt`. Making them postfix would fit the "subject first" convention, but break `intToStr (x * x)`
   style code; for now, `|>` does it.
-- Patterns are flat: `| expr is Lst [Sym "define", Sym name, value]` would have been nice, but needs nested patterns.
-  Nested guards do it, with more lines.
+- Patterns were flat: `| expr is Lst [Sym "define", Sym name, value]` needed nested guards over several lines.
+  That's why patterns can be nested now (rule 12).
 - No program needed interfaces (type classes): `==`, `<` and `show` work for every type, and what differs per type
   was passed in as a function.
 

@@ -13,7 +13,8 @@ from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 from .errors import BehagolitError, TypeCheckException
 from .lexing import is_operator
 from .syntax import Type, TypeName, TypeVariable, FunctionType, Expression, Literal, Variable, Call, Lambda, \
-    Sequence, Let, Guard, Pattern, Definition, TypeDefinitions, Position, INTEGER, STRING, BOOLEAN, NONE, \
+    Sequence, Let, Guard, Pattern, ConstructorPattern, LiteralPattern, WILDCARD, Definition, TypeDefinitions, \
+    Position, INTEGER, STRING, BOOLEAN, NONE, describe, \
     BUILT_IN_TYPES, \
     SECTION_PARAMETER, is_effect_variable, is_flexible, type_to_str, type_variables, substitute, type_names, \
     effects_to_str, function_type
@@ -358,26 +359,44 @@ class ExpressionChecker:
         return result, effects
 
     def infer_pattern(self, pattern: Pattern, env: Environment) -> Tuple[Environment, Effects]:
-        """`subject is Constructor names`: the subject must be of the constructor's type. The names get the types of
-        its fields."""
+        """`subject is Constructor fields`: the subject must be of the constructor's type. The names in the pattern
+        get the types of the parts of the value they stand for."""
+        subject_type, effects = self.infer(pattern.subject, env)
+        names: Dict[str, Entry] = {}
+        self.check_pattern(pattern.pattern, subject_type, f"`{pattern.subject.source}`", names)
+        return (Environment(names, env) if names else env), effects
+
+    def check_pattern(self, pattern: ConstructorPattern, subject_type: Type, subject: str,
+                      names: Dict[str, Entry]) -> None:
         owner = next((td for td in self.checker.types.values()
                       for c in td.constructors if c.name == pattern.constructor), None)
         if owner is None:
             raise error_at(f"`{pattern.constructor}` is not a constructor.", pattern.position)
         constructor = next(c for c in owner.constructors if c.name == pattern.constructor)
-        if pattern.names and len(pattern.names) != len(constructor.fields):
+        if pattern.fields and len(pattern.fields) != len(constructor.fields):
             fields = " ".join(name for name, _ in constructor.fields)
             raise error_at(f"`{pattern.constructor}` has {len(constructor.fields)} field(s) ({fields}), but the "
-                           f"pattern `{pattern.source}` names {len(pattern.names)}. Name all of them, or none.",
-                           pattern.position)
-        subject_type, effects = self.infer(pattern.subject, env)
+                           f"pattern `{pattern.source}` has {len(pattern.fields)}. Give all of them (`_` for a "
+                           f"field that doesn't matter), or none.", pattern.position)
         mapping: Dict[str, Type] = {p: self.context.fresh() for p in owner.params}
         expected = substitute(owner.type, mapping)
         if not self.context.fits(subject_type, expected):
-            raise error_at(f"`{pattern.subject.source}` is {self.context.show(subject_type)}, so it can't be a "
+            raise error_at(f"{subject} is {self.context.show(subject_type)}, so it can't be a "
                            f"`{pattern.constructor}` (that's a {type_to_str(owner.type)}).", pattern.position)
-        names = {name: Entry(substitute(t, mapping)) for name, (_, t) in zip(pattern.names, constructor.fields)}
-        return (Environment(names, env) if names else env), effects
+        for field_pattern, (field_name, field_type) in zip(pattern.fields, constructor.fields):
+            t = substitute(field_type, mapping)
+            part = f"The field `{field_name}` of `{pattern.constructor}`"
+            if isinstance(field_pattern, ConstructorPattern):
+                self.check_pattern(field_pattern, t, part, names)
+            elif isinstance(field_pattern, LiteralPattern):
+                literal = Literal(field_pattern.value)
+                literal_type = BOOLEAN if isinstance(field_pattern.value, bool) else \
+                    INTEGER if isinstance(field_pattern.value, int) else STRING
+                if not self.context.fits(t, literal_type):
+                    raise error_at(f"{part} is {self.context.show(t)}, so it can't be `{describe(literal)}`.",
+                                   field_pattern.position)
+            elif field_pattern != WILDCARD:
+                names[field_pattern] = Entry(t)
 
     def infer_lambda(self, exp: Lambda, env: Environment, hint: Optional[Type]) -> Tuple[Type, Effects]:
         expected = self.context.zonk(hint) if hint is not None else None

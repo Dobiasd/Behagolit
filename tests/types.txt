@@ -87,9 +87,17 @@ x = 1 ; x ++ "a"  =>  error: line 1, column 9: Argument `x` of type Integer does
 | readLine characters is Node c rest -> c | else -> ""  =>  String ! Input
 | 1 is Node x rest -> x | else -> 0  =>  error: line 1, column 8: `1` is Integer, so it can't be a `Node` (that's a List[a]).
 | numbers is Circle r -> r | else -> 0  =>  error: line 1, column 14: `numbers` is List[Integer], so it can't be a `Circle` (that's a Shape).
-| numbers is Node x -> x | else -> 0  =>  error: line 1, column 14: `Node` has 2 field(s) (head tail), but the pattern `numbers is Node x` names 1. Name all of them, or none.
+| numbers is Node x -> x | else -> 0  =>  error: line 1, column 14: `Node` has 2 field(s) (head tail), but the pattern `Node x` has 1. Give all of them (`_` for a field that doesn't matter), or none.
 | numbers is Nope -> 1 | else -> 0  =>  error: line 1, column 14: Unknown name `Nope`.
 | numbers is Node x rest -> x ++ "a" | else -> ""  =>  error: line 1, column 29: Argument `x` of type Integer does not fit parameter of type String of `++`.
+# Patterns can be nested, and have `_` and literals for fields.
+| numbers is Node x (Node y _) -> x + y | else -> 0  =>  Integer
+| Just (Just "a") is Just (Just v) -> v | else -> ""  =>  String
+| Just numbers is Just [x, y] -> x + y | else -> 0  =>  Integer
+| numbers is Node 1 rest -> rest | else -> numbers  =>  List[Integer]
+| Just numbers is Just (Circle r) -> r | else -> 0  =>  error: line 1, column 25: The field `value` of `Just` is List[Integer], so it can't be a `Circle` (that's a Shape).
+| numbers is Node "a" rest -> 1 | else -> 0  =>  error: line 1, column 19: The field `head` of `Node` is Integer, so it can't be `"a"`.
+| Just numbers is Just (Node x) -> x | else -> 0  =>  error: line 1, column 25: `Node` has 2 field(s) (head tail), but the pattern `Node x` has 1. Give all of them (`_` for a field that doesn't matter), or none.
 
 # Comparisons work for any type, but both sides must have the same type.
 "a" < "b"  =>  Boolean

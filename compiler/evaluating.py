@@ -8,7 +8,8 @@ from __future__ import annotations
 from typing import Callable, Dict, List, Optional, Sequence as PySequence, Tuple, Union
 
 from .errors import BehagolitError
-from .syntax import Expression, Literal, Variable, Call, Lambda, Sequence, Let, Guard, Pattern, Definition
+from .syntax import Expression, Literal, Variable, Call, Lambda, Sequence, Let, Guard, Pattern, ConstructorPattern, \
+    LiteralPattern, WILDCARD, Definition
 from .values import Data, Function, Primitive, Value, apply
 
 
@@ -223,11 +224,50 @@ def compile_call(exp: Call, tail: bool) -> Code:
     return call
 
 
+# Matches a value against a pattern. On success, it adds the names of the pattern to the dictionary.
+Matcher = Callable[[Value, Dict[str, Union[Value, Constant]]], bool]
+
+
+def matcher(pattern: ConstructorPattern) -> Matcher:
+    constructor = pattern.constructor
+    if all(isinstance(f, str) for f in pattern.fields):
+        # The usual case: a constructor with names (or `_`) for its fields.
+        names = [(i, f) for i, f in enumerate(pattern.fields) if isinstance(f, str) and f != WILDCARD]
+
+        def flat(value: Value, found: Dict[str, Union[Value, Constant]]) -> bool:
+            assert isinstance(value, Data)
+            if value.constructor != constructor:
+                return False
+            for i, name in names:
+                found[name] = value.fields[i]
+            return True
+        return flat
+    parts: List[Tuple[int, Union[str, Matcher, LiteralPattern]]] = [
+        (i, matcher(f) if isinstance(f, ConstructorPattern) else f)
+        for i, f in enumerate(pattern.fields) if f != WILDCARD]
+
+    def nested(value: Value, found: Dict[str, Union[Value, Constant]]) -> bool:
+        assert isinstance(value, Data)
+        if value.constructor != constructor:
+            return False
+        for i, part in parts:
+            field = value.fields[i]
+            if isinstance(part, str):
+                found[part] = field
+            elif isinstance(part, LiteralPattern):
+                if field != part.value:
+                    return False
+            elif not part(field, found):
+                return False
+        return True
+    return nested
+
+
 def compile_guard(exp: Guard, tail: bool) -> Code:
-    cases: List[Tuple[Optional[Code], Optional[Tuple[Code, str, Tuple[str, ...]]], Code]] = []
+    cases: List[Tuple[Optional[Code], Optional[Tuple[Code, Matcher]], Code]] = []
     for condition, value in exp.cases:
         if isinstance(condition, Pattern):
-            pattern = (compiled(condition.subject), condition.constructor, condition.names)
+            pattern = (compiled(condition.subject), matcher(condition.pattern))
             cases.append((None, pattern, compiled(value, tail)))
         else:
             cases.append((compiled(condition), None, compiled(value, tail)))
@@ -236,14 +276,10 @@ def compile_guard(exp: Guard, tail: bool) -> Code:
     def guard(env: Environment) -> Value:
         for test, pattern, value in cases:
             if pattern is not None:
-                subject_code, constructor, field_names = pattern
-                subject = subject_code(env)
-                assert isinstance(subject, Data)
-                if subject.constructor == constructor:
-                    if not field_names:
-                        return value(env)
-                    names: Dict[str, Union[Value, Constant]] = dict(zip(field_names, subject.fields))
-                    return value(Environment(names, env))
+                subject_code, match = pattern
+                names: Dict[str, Union[Value, Constant]] = {}
+                if match(subject_code(env), names):
+                    return value(Environment(names, env) if names else env)
             elif test(env):  # type: ignore[misc]
                 return value(env)
         return otherwise(env)

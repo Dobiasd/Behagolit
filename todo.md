@@ -3,7 +3,6 @@
 Things that fit the language as it is now.
 
 - xor
-- nested patterns, like `| e is Lst [Sym "define", Sym name, value] -> ...`?
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - type aliases?
 - traits/interfaces? (Not yet: `==`, `<` and `show` work for every type, which covered what the example programs

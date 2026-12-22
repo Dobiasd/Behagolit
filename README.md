@@ -92,6 +92,17 @@ radius:Integer shape:Shape _ =
     | else -> 0
 ```
 
+Patterns can be nested, with a constructor and its fields in parentheses. A field can also be `_` (anything) or a
+literal, and `[a, b]` matches a list of exactly two elements:
+
+```
+command:String words:List[String] _ =
+    | words is ["add", x, y] -> x ++ " + " ++ y
+    | words is Node "say" rest -> rest joinedWith " "
+    | words is [_] -> "one word"
+    | else -> "unknown"
+```
+
 A type with a single constructor (a struct) also gets an accessor for each field, which is postfix: `p Point.x`.
 
 ## Evaluation and effects

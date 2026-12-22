@@ -1,0 +1,3 @@
+import geometry
+
+main:None ! Output = printLine (| [kindOf 3] is Node Round _ -> "round" | else -> "square")

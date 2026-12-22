@@ -7,9 +7,7 @@ State := State result:Value env:List[Binding]
 
 # `(define name value)` adds `name` to the environment. Everything else is just evaluated.
 topLevel:State expr:Value _ env:List[Binding] =
-    | expr elements length == 3 && expr elements at 0 == Sym "define" ->
-        name = expr elements at 1 symbolName
-        State (Sym name) (Node (Binding name (expr elements at 2 eval env)) env)
+    | expr is Lst [Sym "define", Sym name, value] -> State (Sym name) (Node (Binding name (value eval env)) env)
     | else -> State (expr eval env) env
 
 eval:Value expr:Value _ env:List[Binding] =
@@ -18,15 +16,14 @@ eval:Value expr:Value _ env:List[Binding] =
     | else -> expr
 
 evalForm:Value items:List[Value] _ env:List[Binding] =
-    | items is Node head args ->
-        | head == Sym "quote" -> args at 0
-        | head == Sym "if" -> | args at 0 eval env != Sym "#f" -> args at 1 eval env | else -> args at 2 eval env
-        | head == Sym "lambda" -> Closure (args at 0 elements map symbolName) (args at 1) env
-        | else -> head eval env apply (args map \a -> a eval env) env
+    | items is [Sym "quote", x] -> x
+    | items is [Sym "if", test, yes, no] -> | test eval env != Sym "#f" -> yes eval env | else -> no eval env
+    | items is [Sym "lambda", Lst params, body] -> Closure (params map symbolName) body env
+    | items is Node head args -> head eval env apply (args map \a -> a eval env) env
     | else -> Error "empty application"
 
 lookup:Value env:List[Binding] _ name:String =
-    | env is Node b rest -> | b Binding.name == name -> b Binding.value | else -> rest lookup name
+    | env is Node (Binding key value) rest -> | key == name -> value | else -> rest lookup name
     | else -> Error ("unknown name " ++ name)
 
 # A closure sees its own environment first, then the one of the call (so that functions defined later, like the
@@ -44,8 +41,8 @@ zipped:List[Binding] names:List[String] _ values:List[Value] =
 
 builtin:Value name:String _ args:List[Value] =
     | name == "list" -> Lst args
-    | name == "car" -> | args at 0 elements is Node x rest -> x | else -> Error "car of ()"
-    | name == "cdr" -> | args at 0 elements is Node x rest -> Lst rest | else -> Error "cdr of ()"
+    | name == "car" -> | args is [Lst (Node x _)] -> x | else -> Error "car of ()"
+    | name == "cdr" -> | args is [Lst (Node _ rest)] -> Lst rest | else -> Error "cdr of ()"
     | name == "cons" -> Lst (Node (args at 0) (args at 1 elements))
     | name == "null?" -> truth (args at 0 elements isEmpty)
     | name == "<" -> truth (args at 0 number < args at 1 number)

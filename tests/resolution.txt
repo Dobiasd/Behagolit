@@ -136,3 +136,9 @@ X = 1 ; X  =>  error: line 1, column 1: Names of steps start with a lowercase le
 | numbers is Node x rest -> x | else -> x  =>  error: line 1, column 41: Unknown name `x`.
 | numbers is node -> 1 | else -> 0  =>  error: line 1, column 14: Expected the name of a constructor after `is`, like `| xs is Node x rest -> ...`.
 | numbers is Node x x -> 1 | else -> 0  =>  error: line 1, column 21: `x` is used twice in the pattern.
+| numbers is Node x (Node y _) -> x + y | else -> 0  =>  (| numbers is Node x (Node y _) -> (+ x y) | else -> 0)
+| numbers is Node 1 Empty -> 1 | else -> 0  =>  (| numbers is Node 1 Empty -> 1 | else -> 0)
+| numbers is Node [x, y] _ -> x | else -> 0  =>  (| numbers is Node (Node x (Node y Empty)) _ -> x | else -> 0)
+| numbers is Node x (Node x _) -> 1 | else -> 0  =>  error: line 1, column 27: `x` is used twice in the pattern.
+| numbers is Node x (node y) -> 1 | else -> 0  =>  error: line 1, column 22: Expected the name of a constructor in the parentheses of a pattern, like `(Node x rest)`.
+| numbers is Node x (Nope y) -> 1 | else -> 0  =>  error: line 1, column 22: Unknown name `Nope`.

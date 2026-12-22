@@ -16,7 +16,8 @@ from .lexing import is_operator, operator_precedence, Token, Name, Assignment, S
     VerticalBar, ScopeOpen, ScopeClose, Hole, LeftBracket, RightBracket, Bang, Backslash, Pipe, Else, Is, \
     LineStep, Sequence as SequenceToken
 from .syntax import Type, TypeName, TypeVariable, FunctionType, Expression, Literal, Variable, Call, Lambda, \
-    Sequence, Let, Guard, Pattern, Parameter, Definition, Constructor, TypeDefinition, TypeDefinitions, Shape, VALUE, \
+    Sequence, Let, Guard, Pattern, ConstructorPattern, LiteralPattern, PatternField, WILDCARD, pattern_names, \
+    Parameter, Definition, Constructor, TypeDefinition, TypeDefinitions, Shape, VALUE, \
     KNOWN_EFFECTS, SECTION_PARAMETER, function_type
 
 T = TypeVar("T", bound=Token)
@@ -385,25 +386,83 @@ class ExpressionParser(TokenReader):
             cases.append((condition, self.case_value(arrow, case_scope)))
 
     def pattern(self, subject: Expression, scope: Scope, start: int) -> Tuple[Expression, Scope]:
-        """`subject is Constructor name1 name2`: the names are the fields of the constructor, for the value of the
-        case."""
+        """`subject is Constructor field1 field2`: the names in the pattern are for the value of the case."""
         self.next()
-        constructor = self.next()
-        if not isinstance(constructor, Name) or not constructor.value[:1].isupper():
-            self.pos -= 1
+        if self.at(LeftBracket):
+            constructor_pattern = self.list_pattern(scope, [])
+        elif self.at_constructor():
+            constructor_pattern = self.constructor_pattern(scope, [], with_fields=True)
+        else:
             raise self.error("Expected the name of a constructor after `is`, like `| xs is Node x rest -> ...`.")
-        self.lookup(constructor, scope)  # It must be in scope (not, e.g., from a module that wasn't imported).
-        names: List[str] = []
-        while isinstance(self.peek(), Name):
-            token = self.next()
-            assert isinstance(token, Name)
-            check_parameter_name(token.value, lambda message: self.error(message, token), kind="Names of fields")
+        names = pattern_names(constructor_pattern)
+        pattern = Pattern(subject, constructor_pattern, position=constructor_pattern.position,
+                          source=self.source(start))
+        return pattern, Scope({name: VALUE for name in names}, scope) if names else scope
+
+    def at_constructor(self) -> bool:
+        token = self.peek()
+        return isinstance(token, Name) and token.value[:1].isupper()
+
+    def constructor_pattern(self, scope: Scope, names: List[str], with_fields: bool) -> ConstructorPattern:
+        """`Constructor field1 field2`; inside another pattern, a constructor with fields is in parentheses."""
+        start = self.pos
+        token = self.next()
+        assert isinstance(token, Name)
+        self.lookup(token, scope)  # It must be in scope (not, e.g., from a module that wasn't imported).
+        fields: List[PatternField] = []
+        while with_fields and not self.at_end():
+            fields.append(self.pattern_field(scope, names))
+        return ConstructorPattern(token.value, tuple(fields), (token.line, token.column), self.source(start))
+
+    def pattern_field(self, scope: Scope, names: List[str]) -> PatternField:
+        token = self.peek()
+        if isinstance(token, Hole):
+            self.next()
+            return WILDCARD
+        if isinstance(token, (StringConstant, IntegerConstant, BoolConstant)):
+            self.next()
+            return LiteralPattern(token.value, (token.line, token.column))
+        if isinstance(token, LeftParenthesis):
+            self.next()
+            if not self.at_constructor():
+                raise self.error("Expected the name of a constructor in the parentheses of a pattern, like "
+                                 "`(Node x rest)`.")
+            inner = self.constructor_pattern(scope, names, with_fields=True)
+            self.expect(RightParenthesis, ")")
+            return inner
+        if isinstance(token, LeftBracket):
+            return self.list_pattern(scope, names)
+        if self.at_constructor():
+            return self.constructor_pattern(scope, names, with_fields=False)
+        if isinstance(token, Name):
+            self.next()
+            check_parameter_name(token.value, lambda message: self.error(message, token), kind="Names in patterns")
             if token.value in names:
                 raise self.error(f"`{token.value}` is used twice in the pattern.", token)
             names.append(token.value)
-        pattern = Pattern(subject, constructor.value, tuple(names), position=(constructor.line, constructor.column),
-                          source=self.source(start))
-        return pattern, Scope({name: VALUE for name in names}, scope) if names else scope
+            return token.value
+        raise self.error(f"Expected a name, `_`, a literal, a constructor or `->` in the pattern, but found "
+                         f"{describe_token(token) if token is not None else 'the end of the line'}.")
+
+    def list_pattern(self, scope: Scope, names: List[str]) -> ConstructorPattern:
+        """`[a, b]` matches a list of exactly two elements; it is `(Node a (Node b Empty))`."""
+        bracket = self.next()
+        position = (bracket.line, bracket.column)
+        start = self.pos - 1
+        elements: List[PatternField] = []
+        while not self.at(RightBracket):
+            if elements:
+                self.expect(Comma, ", or ]")
+            if self.at_constructor():
+                elements.append(self.constructor_pattern(scope, names, with_fields=True))
+            else:
+                elements.append(self.pattern_field(scope, names))
+        self.next()
+        source = self.source(start)
+        result = ConstructorPattern("Empty", (), position, source)
+        for element in reversed(elements):
+            result = ConstructorPattern("Node", (element, result), position, source)
+        return result
 
     def case_value(self, arrow: Token, scope: Scope) -> Expression:
         if self.at_end() and not self.at(VerticalBar):
