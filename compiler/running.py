@@ -36,6 +36,8 @@ class Program:
     imports: List[Tuple[str, "Program"]] = field(default_factory=list)
     # The names of its own definitions in `type_env`, with their types.
     own_entries: Dict[str, Entry] = field(default_factory=dict)
+    # Its own types (`types` also has the ones of the prelude and of the modules it imports).
+    own_types: TypeDefinitions = field(default_factory=dict)
 
 
 @lru_cache(maxsize=1)
@@ -76,9 +78,9 @@ def load(source: str, scope: Scope, type_env: TypeEnvironment, known_types: Type
             raise BehagolitError(f"`{name}` comes with the type `{known.name}` {where}, "
                                  f"so it can't be defined again.", line)
     all_types = known_types | types
-    checked = check_program(definitions, all_types, type_env)
+    checked = check_program(definitions, all_types, type_env, types)
     return Program(definitions, all_types, Scope(shape_of(definitions), scope), checked, prelude_definitions,
-                   own_entries=dict(checked.names))
+                   own_entries=dict(checked.names), own_types=types)
 
 
 def prelude_types() -> TypeDefinitions:
@@ -151,7 +153,7 @@ def load_with_imports(source: str, directory: Path, modules: Modules) -> Program
             origin[name] = label
             shapes[name] = definition.shape
             entries_[name] = module.own_entries[name]
-        for name, td in module.types.items():
+        for name, td in module.own_types.items():
             if name in types and types[name] is not td:
                 raise BehagolitError(f"The type `{name}` is defined in two modules.", line)
             types[name] = td

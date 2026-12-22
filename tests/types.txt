@@ -88,7 +88,7 @@ x = 1 ; x ++ "a"  =>  error: line 1, column 9: Argument `x` of type Integer does
 | 1 is Node x rest -> x | else -> 0  =>  error: line 1, column 8: `1` is Integer, so it can't be a `Node` (that's a List[a]).
 | numbers is Circle r -> r | else -> 0  =>  error: line 1, column 14: `numbers` is List[Integer], so it can't be a `Circle` (that's a Shape).
 | numbers is Node x -> x | else -> 0  =>  error: line 1, column 14: `Node` has 2 field(s) (head tail), but the pattern `numbers is Node x` names 1. Name all of them, or none.
-| numbers is Nope -> 1 | else -> 0  =>  error: line 1, column 14: `Nope` is not a constructor.
+| numbers is Nope -> 1 | else -> 0  =>  error: line 1, column 14: Unknown name `Nope`.
 | numbers is Node x rest -> x ++ "a" | else -> ""  =>  error: line 1, column 29: Argument `x` of type Integer does not fit parameter of type String of `++`.
 
 # Comparisons work for any type, but both sides must have the same type.

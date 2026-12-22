@@ -392,6 +392,7 @@ class ExpressionParser(TokenReader):
         if not isinstance(constructor, Name) or not constructor.value[:1].isupper():
             self.pos -= 1
             raise self.error("Expected the name of a constructor after `is`, like `| xs is Node x rest -> ...`.")
+        self.lookup(constructor, scope)  # It must be in scope (not, e.g., from a module that wasn't imported).
         names: List[str] = []
         while isinstance(self.peek(), Name):
             token = self.next()
@@ -655,6 +656,9 @@ class Parser(TokenReader):
                 blocks.pop()
                 if not blocks:
                     return tokens
+                if blocks[-1] is not None and not self.at(ScopeOpen, ScopeClose, VerticalBar, LineEnd):
+                    # Back from lines indented further to the next line of a block.
+                    tokens.append(LineStep(block=blocks[-1], line=token.line, column=token.column))
             elif not isinstance(token, LineEnd):
                 tokens.append(token)
             elif blocks[-1] is not None and not self.at(ScopeOpen, ScopeClose, VerticalBar):

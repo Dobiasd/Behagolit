@@ -1,0 +1,6 @@
+# The types of a module's imports can't be named, also not in patterns.
+import geometry
+
+roundness:String k:Kind = "?"
+
+main:None ! Output = printLine "unreachable"

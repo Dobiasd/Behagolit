@@ -10,8 +10,9 @@ List[a] := Empty | Node head:a tail:List[a]
 upTo:List[Integer] from:Integer _ to:Integer = to downTo []
     downTo:List[Integer] n:Integer _ done:List[Integer] = | n < from -> done | else -> (n - 1) downTo (Node n done)
 
-# The list functions here call themselves only as the last thing they do (often with the result in reverse order so
-# far), so they need no stack for long lists.
+# `upTo`, `fold`, `forEach`, `map`, `filter`, `reverse`, `append`, and `joinedWith` call themselves (or
+# `fold`) only as the last thing they do, often with the result in reverse order so far, so they need no stack for long
+# lists. (The others need a little for each element.)
 
 # `x prepend xs` puts `x` in front of `xs`.
 prepend:List[a] x:a _ xs:List[a] = Node x xs

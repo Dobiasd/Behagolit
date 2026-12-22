@@ -5,3 +5,4 @@ main:None ! Output =
     Rectangle 2 3 area |> intToStr |> printLine
     [1, 3] map circleOrSquareArea map intToStr joinedWith ", " |> printLine
     half 10 |> intToStr |> printLine
+    [1, 3] map isRound show |> printLine

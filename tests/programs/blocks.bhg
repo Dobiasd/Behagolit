@@ -23,8 +23,19 @@ plusTwo:Integer x:Integer =
         g (g x)
     | else -> 0
 
+# Lines indented further inside a block (a lambda's block, a list over two lines) are followed by the next step.
+nested:None ! Output flag:Boolean =
+    | flag ->
+        [1, 2] forEach \x ->
+            printLine ("item " ++ intToStr x)
+        xs = [10,
+            20]
+        xs sum |> intToStr |> printLine
+    | else -> none
+
 main:None ! Output =
     printLine (intToStr (plusTwo 5))
+    nested true
     [Circle 1, Circle 3, Rectangle 2 5, Dot] forEach \s ->
         s describe
         |> printLine

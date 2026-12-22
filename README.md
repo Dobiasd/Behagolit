@@ -187,7 +187,8 @@ happened.
 
 `import geometry` at the start of a line makes the top-level definitions and types of the file `geometry.bhg` (next to
 the importing file) available; `import shapes.circle` is the file `shapes/circle.bhg`. A module has no `main`, and it
-can import other modules, but their names are not passed on: a program sees only what it imports itself. To keep a
+can import other modules, but their names are not passed on: a program sees only the definitions and types of the
+modules it imports itself (it can still use values of other types that it gets from them). To keep a
 helper private, make it a sub-definition. A name can't come from two places (two modules, or a module and the program),
 and modules can't import each other in a cycle. Errors in a module name its file. See the [Scheme
 interpreter](examples/scheme), which is split into modules.

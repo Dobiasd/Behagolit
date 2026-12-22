@@ -207,8 +207,8 @@ class Checker:
                 raise TypeCheckException(
                     f"`{named.name}` needs {expected_args} type arguments, but got {len(named.args)}.", line)
 
-    def check_type_definitions(self) -> None:
-        for td in self.types.values():
+    def check_type_definitions(self, types: Optional[TypeDefinitions] = None) -> None:
+        for td in (types if types is not None else self.types).values():
             if td.name in BUILT_IN_TYPES:
                 raise TypeCheckException(f"The type `{td.name}` is built in.", td.line)
             for constructor in td.constructors:
@@ -474,10 +474,12 @@ class ExpressionChecker:
             return self.infer(arg, env, param)
 
 
-def check_program(definitions: Dict[str, Definition], types: TypeDefinitions, env: Environment) -> Environment:
-    """Checks the definitions of a program. Returns the environment with them, for checking expressions later."""
+def check_program(definitions: Dict[str, Definition], types: TypeDefinitions, env: Environment,
+                  own_types: Optional[TypeDefinitions] = None) -> Environment:
+    """Checks the definitions of a program, and its own types (by default, all `types`). Returns the environment with
+    the definitions, for checking expressions later."""
     checker = Checker(types)
-    checker.check_type_definitions()
+    checker.check_type_definitions(own_types)
     global_env = Environment(entries(definitions, frozenset()), env)
     for definition in definitions.values():
         checker.check_definition(definition, global_env, frozenset())

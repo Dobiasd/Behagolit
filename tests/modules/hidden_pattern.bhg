@@ -1,0 +1,3 @@
+import geometry
+
+main:None ! Output = printLine (| kindOf 3 is Round -> "round" | else -> "square")

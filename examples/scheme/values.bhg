@@ -1,7 +1,9 @@
 # The values of the tiny Scheme, and how they are shown.
 
-Value := Num n:Integer | Sym name:String | Lst items:List[Value] | Closure params:List[String] body:Value env:List[Binding]
-    | Builtin name:String | Error message:String
+Value := Num n:Integer | Sym name:String | Lst items:List[Value]
+    | Closure params:List[String] body:Value env:List[Binding]
+    | Builtin name:String
+    | Error message:String
 
 Binding := Binding name:String value:Value
 
