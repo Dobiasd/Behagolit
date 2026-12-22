@@ -453,6 +453,8 @@ class ExpressionParser(TokenReader):
         while not self.at(RightBracket):
             if elements:
                 self.expect(Comma, ", or ]")
+                if self.at(RightBracket):
+                    break  # a comma after the last element
             if self.at_constructor():
                 elements.append(self.constructor_pattern(scope, names, with_fields=True))
             else:

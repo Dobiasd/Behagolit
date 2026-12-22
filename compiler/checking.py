@@ -287,6 +287,17 @@ def left_argument_hint(call: Expression, arg: Expression) -> str:
            f"of `{call.function.source}`.)"
 
 
+def missing_left_hint(call: Call, index: int) -> str:
+    """For `intToStr 5` with a postfix `intToStr`: it's a section, so `5` is one argument too many."""
+    first = call.args[0]
+    if index != 1 or len(call.args) != 2 or not isinstance(first, Variable) or first.name != SECTION_PARAMETER:
+        return ""
+    name, arg = call.function.source, call.args[1].source
+    if " " in arg and not (arg.startswith("[") or arg.startswith('"') and arg.count('"') == 2):
+        arg = f"({arg})"
+    return f" (`{name}` takes its argument from its left. Write `{arg} {name}`.)"
+
+
 class ExpressionChecker:
     def __init__(self, checker: Checker, context: TypeContext) -> None:
         self.checker = checker
@@ -434,7 +445,7 @@ class ExpressionChecker:
                         arg.position)
                 raise error_at(
                     f"`{exp.function.source}` takes {index} argument{'s' if index > 1 else ''}, but gets "
-                    f"{len(exp.args)} in `{exp.source}`.", arg.position)
+                    f"{len(exp.args)} in `{exp.source}`." + missing_left_hint(exp, index), arg.position)
             arg_type, arg_effects = self.infer_argument(arg, env, function.param)
             if not self.context.fits(arg_type, function.param):
                 resolved = self.context.resolve(arg_type)

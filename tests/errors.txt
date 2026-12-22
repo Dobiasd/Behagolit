@@ -13,6 +13,10 @@ main:Integer = f "a"
 x:Integer = * 2 + 1
 --> error: line 1, column 13, in `x`: `x` should be Integer, but `* 2 + 1` is (Integer -> Integer). (It starts with `*`, which is missing its left argument, so it is a function of that argument.)
 
+### a postfix function written in front of its argument
+main:None ! Output = printLine (intToStr (2 * 3))
+--> error: line 1, column 43, in `main`: `intToStr` takes 1 argument, but gets 2 in `intToStr (2 * 3)`. (`intToStr` takes its argument from its left. Write `(2 * 3) intToStr`.)
+
 ### an undeclared effect
 main:None = printLine "Hello"
 --> error: line 1, in `main`: `main` has the effect Output, but does not declare it. Write `! Output` after its type.

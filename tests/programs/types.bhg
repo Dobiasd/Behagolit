@@ -6,7 +6,8 @@ Maybe[a] := Nothing | Just value:a
 
 area:Integer shape:Shape _ = shape Shape.match (\center r -> 3 * r * r) (\corner w h -> w * h) 0
 
-describe:String shape:Shape _ = shape Shape.match (\c r -> "circle at " ++ (c showPoint)) (\c w h -> "rectangle at " ++ (c showPoint)) "dot"
+describe:String shape:Shape _ =
+    shape Shape.match (\c r -> "circle at " ++ c showPoint) (\c w h -> "rectangle at " ++ c showPoint) "dot"
 
 showPoint:String p:Point _ = "(" ++ p Point.x intToStr ++ ", " ++ p Point.y intToStr ++ ")"
 
