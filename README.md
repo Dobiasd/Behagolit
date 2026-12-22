@@ -94,7 +94,12 @@ A type with a single constructor (a struct) also gets an accessor for each field
 
 Evaluation is strict: the arguments of a function are evaluated from left to right before it's called. Only guards,
 `ifElse`, `&&`, `||` and `T.match` evaluate just the parts they need (the built-ins when they get all their arguments
-at once).
+at once). A call that is the last thing a function does (a tail call, like in `count` below) needs no stack, so
+recursion works as a loop, also over millions of steps:
+
+```
+count:Integer n:Integer _ done:Integer = | n == 0 -> done | else -> (n - 1) count (done + 1)
+```
 
 A definition that has side effects declares them with `!` after its type: `main:None ! Input, Output`. There are
 two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Function types carry their effects, too.
@@ -215,7 +220,8 @@ defined `square`
 Type `:h` there for more.
 
 The interpreter is a Python prototype: a lexer, a parser that knows the shapes of all names before it reads
-expressions, a type checker, and a strict evaluator. The tests are Behagolit programs and expressions with their
+expressions, a type checker, and a strict evaluator, which turns each expression into a Python closure the first time
+it's evaluated, and runs tail calls in a loop. It's slow: about 2 seconds for a pipeline over 100,000 numbers. The tests are Behagolit programs and expressions with their
 expected output, types, or errors, in [tests](tests).
 
 ## Etymology

@@ -7,7 +7,11 @@ List[a] := Empty | Node head:a tail:List[a]
 # (Every type gets such a `.match`.)
 
 # `1 upTo 4` is the list 1, 2, 3, 4.
-upTo:List[Integer] from:Integer _ to:Integer = | from > to -> Empty | else -> Node from ((from + 1) upTo to)
+upTo:List[Integer] from:Integer _ to:Integer = to downTo []
+    downTo:List[Integer] n:Integer _ done:List[Integer] = | n < from -> done | else -> (n - 1) downTo (Node n done)
+
+# The list functions here call themselves only as the last thing they do (often with the result in reverse order so
+# far), so they need no stack for long lists.
 
 # `x prepend xs` puts `x` in front of `xs`.
 prepend:List[a] x:a _ xs:List[a] = Node x xs
@@ -15,17 +19,17 @@ prepend:List[a] x:a _ xs:List[a] = Node x xs
 isEmpty:Boolean xs:List[a] _ = xs List.match true \x rest -> false
 
 # `map`, `filter`, `fold` and `forEach` have the effects of the function they get (`! e`).
-map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Node (f x) (rest map f)
+map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs fold (\done x -> Node (f x) done) Empty reverse
 
-filter:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest ->
-    | keep x -> Node x (rest filter keep)
-    | else -> rest filter keep
+filter:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) =
+    xs fold (\done x -> | keep x -> Node x done | else -> done) Empty reverse
 
 # `xs fold + 0` combines the elements from left to right: ((0 + x1) + x2) + ...
-fold:b ! e xs:List[a] _ f:(b _ a -> b ! e) start:b = xs List.match start \x rest -> rest fold f (start f x)
+# (It calls itself as the last thing it does, so it needs no stack for long lists.)
+fold:b ! e xs:List[a] _ f:(b _ a -> b ! e) start:b = | xs is Node x rest -> rest fold f (start f x) | else -> start
 
 # `xs forEach printLine` calls `printLine` for each element, in order.
-forEach:None ! e xs:List[a] _ f:(a -> None ! e) = xs List.match none \x rest -> f x ; rest forEach f
+forEach:None ! e xs:List[a] _ f:(a -> None ! e) = | xs is Node x rest -> f x ; rest forEach f | else -> none
 
 sum:Integer xs:List[Integer] _ = xs fold + 0
 
@@ -41,13 +45,15 @@ drop:List[a] xs:List[a] _ n:Integer =
     | n < 1 -> xs
     | else -> xs List.match Empty \x rest -> rest drop (n - 1)
 
-append:List[a] xs:List[a] _ ys:List[a] = xs List.match ys \x rest -> Node x (rest append ys)
+append:List[a] xs:List[a] _ ys:List[a] = xs reverse fold (flip prepend) ys
 
 reverse:List[a] xs:List[a] _ = xs fold (flip prepend) Empty
 
 flip:(b, a -> c) f:(a, b -> c) = \y x -> f x y
 
-joinedWith:String xs:List[String] _ separator:String = xs List.match "" \x rest -> rest fold (\text y -> text ++ separator ++ y) x
+joinedWith:String xs:List[String] _ separator:String =
+    | xs is Node x rest -> rest fold (\text y -> text ++ separator ++ y) x
+    | else -> ""
 
 # The elements at the start of `xs` for which `keep` is true.
 takeWhile:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest ->
@@ -66,7 +72,9 @@ all:Boolean ! e xs:List[a] _ test:(a -> Boolean ! e) = xs List.match true \x res
 contains:Boolean xs:List[a] _ x:a = xs any (== x)
 
 # The element at position `i` (starting at 0).
-at:a xs:List[a] _ i:Integer = xs drop i List.match (fail ("`at`: There is no element at " ++ intToStr i ++ ".")) \x rest -> x
+at:a xs:List[a] _ i:Integer =
+    | xs drop i is Node x rest -> x
+    | else -> fail ("`at`: There is no element at " ++ intToStr i ++ ".")
 
 # `xs` with the element at position `i` replaced by `x`.
 replaceAt:List[a] xs:List[a] _ i:Integer x:a = xs take i append (Node x (xs drop (i + 1)))

@@ -5,7 +5,7 @@ need.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence as PySequence, Union
+from typing import Callable, Dict, List, Optional, Sequence as PySequence, Tuple, Union
 
 from .errors import BehagolitError
 from .syntax import Expression, Literal, Variable, Call, Lambda, Sequence, Let, Guard, Pattern, Definition
@@ -79,8 +79,33 @@ class Closure(Function):
         self.name = name
 
     def call(self, args: PySequence[Value]) -> Value:
-        env = Environment(dict(zip(self.params, args)), self.env, self.name)
-        return evaluate(self.body, with_definitions(self.where, env))
+        """Calls the closure, and then the closures it calls in tail position (see `TailCall`), in a loop. So a
+        function that calls itself as the last thing it does (like `fold`) needs no stack."""
+        closure, site = self, None
+        try:
+            while True:
+                env = Environment(dict(zip(closure.params, args)), closure.env, closure.name)
+                result: object = compiled(closure.body, True)(
+                    with_definitions(closure.where, env) if closure.where else env)
+                if not isinstance(result, TailCall):
+                    return result  # type: ignore[return-value]
+                closure, args = result.closure, result.args
+                if result.env.in_program or site is None:
+                    site = result
+        except BehagolitError as e:
+            # The call happened at the place of the last tail call in the program (its own frame is gone).
+            if site is not None:
+                locate(e, site.exp, site.env)
+            raise
+
+
+class TailCall:
+    """A call of a closure in tail position: instead of calling it (and using a Python frame for it), it's returned to
+    `Closure.call`, which calls it."""
+    __slots__ = ("closure", "args", "exp", "env")
+
+    def __init__(self, closure: Closure, args: List[Value], exp: Expression, env: Environment) -> None:
+        self.closure, self.args, self.exp, self.env = closure, args, exp, env
 
 
 def with_definitions(definitions: Dict[str, Definition], parent: Environment) -> Environment:
@@ -102,45 +127,127 @@ def value_of(definition: Definition, env: Environment) -> Union[Value, Constant]
 
 
 def evaluate(exp: Expression, env: Environment) -> Value:
+    return compiled(exp)(env)
+
+
+# An expression, turned into a Python function of the environment. Each expression is compiled once, when it's first
+# evaluated, so the evaluation doesn't have to look at the kind of each expression again and again.
+Code = Callable[[Environment], Value]
+
+
+def compiled(exp: Expression, tail: bool = False) -> Code:
+    """`tail`: the expression is the last thing the function evaluates (its value is the function's value), so a call
+    of a closure there can be a `TailCall`."""
+    key = "_tail_code" if tail else "_code"
+    code: Optional[Code] = exp.__dict__.get(key)
+    if code is None:
+        code = compile_expression(exp, tail)
+        object.__setattr__(exp, key, code)  # The expressions are frozen dataclasses.
+    return code
+
+
+def compile_expression(exp: Expression, tail: bool) -> Code:
     if isinstance(exp, Literal):
-        return exp.value
+        literal = exp.value
+        return lambda env: literal
     if isinstance(exp, Variable):
-        try:
-            return env.lookup(exp.name)
-        except BehagolitError as e:  # from a constant, like `readLine`
-            locate(e, exp, env)
-            raise
+        return compile_variable(exp)
     if isinstance(exp, Call):
-        # (Not a function of its own: deep recursion in a program needs as few Python frames as possible.)
-        try:
-            function = evaluate(exp.function, env)
-            if isinstance(function, Primitive) and function.lazy and len(exp.args) >= function.arity:
-                lazy_args, rest = exp.args[:function.arity], exp.args[function.arity:]
-                result = function.impl(*[(lambda a=a: evaluate(a, env)) for a in lazy_args])
-                return apply(result, [evaluate(a, env) for a in rest])
-            return apply(function, [evaluate(a, env) for a in exp.args])
-        except BehagolitError as e:
-            locate(e, exp.function, env)
-            raise
+        return compile_call(exp, tail)
     if isinstance(exp, Lambda):
-        return Closure([p.name for p in exp.params], exp.body, {}, env)
+        params = [p.name for p in exp.params]
+        body = exp.body
+        return lambda env: Closure(params, body, {}, env)
     if isinstance(exp, Sequence):
-        evaluate(exp.first, env)
-        return evaluate(exp.second, env)
+        first, second = compiled(exp.first), compiled(exp.second, tail)
+
+        def sequence(env: Environment) -> Value:
+            first(env)
+            return second(env)
+        return sequence
     if isinstance(exp, Let):
-        return evaluate(exp.body, Environment({exp.name: evaluate(exp.value, env)}, env))
+        step_name, step_value, rest = exp.name, compiled(exp.value), compiled(exp.body, tail)
+        return lambda env: rest(Environment({step_name: step_value(env)}, env))
     if isinstance(exp, Guard):
-        for condition, value in exp.cases:
-            if isinstance(condition, Pattern):
-                subject = evaluate(condition.subject, env)
-                assert isinstance(subject, Data)
-                if subject.constructor == condition.constructor:
-                    names: Dict[str, Union[Value, Constant]] = dict(zip(condition.names, subject.fields))
-                    return evaluate(value, Environment(names, env) if names else env)
-            elif evaluate(condition, env):
-                return evaluate(value, env)
-        return evaluate(exp.otherwise, env)
+        return compile_guard(exp, tail)
     raise RuntimeError(f"Unknown expression {exp}.")
+
+
+def compile_variable(exp: Variable) -> Code:
+    name = exp.name
+
+    def variable(env: Environment) -> Value:
+        scope: Optional[Environment] = env
+        while scope is not None:
+            names = scope.names
+            if name in names:
+                found = names[name]
+                if type(found) is Constant:
+                    try:
+                        return found.get()
+                    except BehagolitError as e:  # from a constant, like `readLine`
+                        locate(e, exp, env)
+                        raise
+                return found  # type: ignore[return-value]
+            scope = scope.parent
+        raise RuntimeError(f"Unknown name `{name}` at runtime.")
+    return variable
+
+
+def compile_call(exp: Call, tail: bool) -> Code:
+    function = compiled(exp.function)
+    args = [compiled(a) for a in exp.args]
+    count = len(args)
+    target = exp.function
+
+    def call(env: Environment) -> Value:
+        try:
+            f = function(env)
+            kind = type(f)
+            if kind is Closure and f.arity == count:  # type: ignore[union-attr]
+                if tail:
+                    return TailCall(f, [a(env) for a in args], target, env)  # type: ignore[arg-type,return-value]
+                return f.call([a(env) for a in args])  # type: ignore[union-attr]
+            if kind is Primitive:
+                assert isinstance(f, Primitive)
+                if f.lazy:
+                    if count >= f.arity:
+                        result = f.impl(*[(lambda a=a: a(env)) for a in args[:f.arity]])
+                        return apply(result, [a(env) for a in args[f.arity:]])
+                elif count == f.arity:
+                    return f.impl(*[a(env) for a in args])
+            return apply(f, [a(env) for a in args])
+        except BehagolitError as e:
+            locate(e, target, env)
+            raise
+    return call
+
+
+def compile_guard(exp: Guard, tail: bool) -> Code:
+    cases: List[Tuple[Optional[Code], Optional[Tuple[Code, str, Tuple[str, ...]]], Code]] = []
+    for condition, value in exp.cases:
+        if isinstance(condition, Pattern):
+            pattern = (compiled(condition.subject), condition.constructor, condition.names)
+            cases.append((None, pattern, compiled(value, tail)))
+        else:
+            cases.append((compiled(condition), None, compiled(value, tail)))
+    otherwise = compiled(exp.otherwise, tail)
+
+    def guard(env: Environment) -> Value:
+        for test, pattern, value in cases:
+            if pattern is not None:
+                subject_code, constructor, field_names = pattern
+                subject = subject_code(env)
+                assert isinstance(subject, Data)
+                if subject.constructor == constructor:
+                    if not field_names:
+                        return value(env)
+                    names: Dict[str, Union[Value, Constant]] = dict(zip(field_names, subject.fields))
+                    return value(Environment(names, env))
+            elif test(env):  # type: ignore[misc]
+                return value(env)
+        return otherwise(env)
+    return guard
 
 
 def locate(error: BehagolitError, exp: Expression, env: Environment) -> None:

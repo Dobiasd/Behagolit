@@ -1,0 +1,13 @@
+# A function that calls a function as the last thing it does needs no stack, so recursion works as a loop.
+# (Without that, 300000 steps would be too deep for the interpreter.)
+
+count:Integer n:Integer _ done:Integer = | n == 0 -> done | else -> (n - 1) count (done + 1)
+
+# Two functions that call each other.
+isEven:Boolean n:Integer _ = | n == 0 -> true | else -> (n - 1) isOdd
+isOdd:Boolean n:Integer _ = | n == 0 -> false | else -> (n - 1) isEven
+
+main:None ! Output =
+    300000 count 0 |> intToStr |> printLine
+    10001 isEven show |> printLine
+    1 upTo 2000 filter (% 7 == 0) map (* 2) fold + 0 |> intToStr |> printLine
