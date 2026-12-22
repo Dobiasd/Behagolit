@@ -7,7 +7,7 @@ List[a] := Empty | Node head:a tail:List[a]
 # (Every type gets such a `.match`.)
 
 # `1 upTo 4` is the list 1, 2, 3, 4.
-upTo:List[Integer] from:Integer _ to:Integer = ifElse (from > to) Empty (Node from ((from + 1) upTo to))
+upTo:List[Integer] from:Integer _ to:Integer = | from > to -> Empty | else -> Node from ((from + 1) upTo to)
 
 # `x prepend xs` puts `x` in front of `xs`.
 prepend:List[a] x:a _ xs:List[a] = Node x xs
@@ -17,7 +17,9 @@ isEmpty:Boolean xs:List[a] _ = xs List.match true \x rest -> false
 # `map`, `filter`, `fold` and `forEach` have the effects of the function they get (`! e`).
 map:List[b] ! e xs:List[a] _ f:(a -> b ! e) = xs List.match Empty \x rest -> Node (f x) (rest map f)
 
-filter:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest -> ifElse (keep x) (Node x (rest filter keep)) (rest filter keep)
+filter:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest ->
+    | keep x -> Node x (rest filter keep)
+    | else -> rest filter keep
 
 # `xs fold + 0` combines the elements from left to right: ((0 + x1) + x2) + ...
 fold:b ! e xs:List[a] _ f:(b _ a -> b ! e) start:b = xs List.match start \x rest -> rest fold f (start f x)
@@ -31,9 +33,13 @@ length:Integer xs:List[a] _ = xs map (const 1) sum
 
 const:a x:a ignored:b = x
 
-take:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) Empty (xs List.match Empty \x rest -> Node x (rest take (n - 1)))
+take:List[a] xs:List[a] _ n:Integer =
+    | n < 1 -> Empty
+    | else -> xs List.match Empty \x rest -> Node x (rest take (n - 1))
 
-drop:List[a] xs:List[a] _ n:Integer = ifElse (n < 1) xs (xs List.match Empty \x rest -> rest drop (n - 1))
+drop:List[a] xs:List[a] _ n:Integer =
+    | n < 1 -> xs
+    | else -> xs List.match Empty \x rest -> rest drop (n - 1)
 
 append:List[a] xs:List[a] _ ys:List[a] = xs List.match ys \x rest -> Node x (rest append ys)
 
@@ -44,10 +50,14 @@ flip:(b, a -> c) f:(a, b -> c) = \y x -> f x y
 joinedWith:String xs:List[String] _ separator:String = xs List.match "" \x rest -> rest fold (\text y -> text ++ separator ++ y) x
 
 # The elements at the start of `xs` for which `keep` is true.
-takeWhile:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest -> ifElse (keep x) (Node x (rest takeWhile keep)) Empty
+takeWhile:List[a] ! e xs:List[a] _ keep:(a -> Boolean ! e) = xs List.match Empty \x rest ->
+    | keep x -> Node x (rest takeWhile keep)
+    | else -> Empty
 
 # `xs` without the elements at its start for which `skip` is true.
-dropWhile:List[a] ! e xs:List[a] _ skip:(a -> Boolean ! e) = xs List.match Empty \x rest -> ifElse (skip x) (rest dropWhile skip) xs
+dropWhile:List[a] ! e xs:List[a] _ skip:(a -> Boolean ! e) = xs List.match Empty \x rest ->
+    | skip x -> rest dropWhile skip
+    | else -> xs
 
 any:Boolean ! e xs:List[a] _ test:(a -> Boolean ! e) = xs List.match false \x rest -> test x || rest any test
 
@@ -63,4 +73,6 @@ replaceAt:List[a] xs:List[a] _ i:Integer x:a = xs take i append (Node x (xs drop
 
 # `xs` sorted by `key`, from the smallest key to the largest. Elements with the same key keep their order.
 sortBy:List[a] ! e xs:List[a] _ key:(a -> Integer ! e) = xs fold (\sorted x -> sorted insertBy key x) Empty
-    insertBy:List[a] ! e sorted:List[a] _ k:(a -> Integer ! e) x:a = sorted List.match (Node x Empty) \y rest -> ifElse (k x < k y) (Node x sorted) (Node y (rest insertBy k x))
+    insertBy:List[a] ! e sorted:List[a] _ k:(a -> Integer ! e) x:a = sorted List.match (Node x Empty) \y rest ->
+        | k x < k y -> Node x sorted
+        | else -> Node y (rest insertBy k x)

@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 from .errors import BehagolitError, TypeCheckException
+from .lexing import is_operator
 from .syntax import Type, TypeName, TypeVariable, FunctionType, Expression, Literal, Variable, Call, Lambda, \
-    Sequence, Definition, TypeDefinitions, Position, INTEGER, STRING, BOOLEAN, NONE, BUILT_IN_TYPES, \
+    Sequence, Let, Guard, Definition, TypeDefinitions, Position, INTEGER, STRING, BOOLEAN, NONE, BUILT_IN_TYPES, \
     SECTION_PARAMETER, is_effect_variable, is_flexible, type_to_str, type_variables, substitute, type_names, \
     effects_to_str, function_type
 
@@ -273,19 +274,32 @@ def section_explanation(exp: Expression, expected: Type) -> str:
     return ""
 
 
+def left_argument_hint(call: Expression, arg: Expression) -> str:
+    """For `show [1, 2] takeWhile (< 3)` with a prefix `show`: `show` takes only `[1, 2]`."""
+    if not isinstance(call, Call) or not isinstance(call.function, Variable) or is_operator(call.function.name) \
+            or not isinstance(arg, Call) \
+            or not isinstance(arg.function, Variable) or arg.function.position != arg.position \
+            or arg.position is None or call.function.position is None or arg.position > call.function.position:
+        return ""
+    return f" (`{arg.function.source}` takes its arguments as single atoms, so `{arg.source}` is the left argument " \
+           f"of `{call.function.source}`.)"
+
+
 class ExpressionChecker:
     def __init__(self, checker: Checker, context: TypeContext) -> None:
         self.checker = checker
         self.context = context
         # The steps of sequences whose values are not used, to check that they have effects.
-        self.steps: List[Tuple[Expression, Effects]] = []
+        self.steps: List[Tuple[Expression, Type, Effects]] = []
 
     def check_steps(self) -> None:
-        """A step without effects whose value is not used does nothing, so it's a mistake. (This is checked at the
-        end, when the effect variables are known.)"""
-        for step, effects in self.steps:
-            if not self.context.resolve_effects(effects):
-                raise error_at(f"The value of `{step.source}` is not used, and it has no effects.", step.position)
+        """A step without effects whose value is not used does nothing, so it's a mistake, unless its value is
+        `none` (like `| bad -> fail "..." | else -> none`, which can only fail). This is checked at the end, when the
+        effect variables are known."""
+        for step, t, effects in self.steps:
+            if self.context.resolve_effects(effects) or self.context.fits(t, NONE):
+                continue
+            raise error_at(f"The value of `{step.source}` is not used, and it has no effects.", step.position)
 
     def infer(self, exp: Expression, env: Environment, hint: Optional[Type] = None) -> Tuple[Type, Effects]:
         """The type of an expression and the effects of evaluating it.
@@ -302,13 +316,38 @@ class ExpressionChecker:
         if isinstance(exp, Lambda):
             return self.infer_lambda(exp, env, hint)
         if isinstance(exp, Sequence):
-            _, first_effects = self.infer(exp.first, env)
-            self.steps.append((exp.first, first_effects))
+            first_type, first_effects = self.infer(exp.first, env)
+            self.steps.append((exp.first, first_type, first_effects))
             t, second_effects = self.infer(exp.second, env, hint)
             return t, first_effects | second_effects
+        if isinstance(exp, Let):
+            value_type, value_effects = self.infer(exp.value, env)
+            t, body_effects = self.infer(exp.body, Environment({exp.name: Entry(value_type)}, env), hint)
+            return t, value_effects | body_effects
+        if isinstance(exp, Guard):
+            return self.infer_guard(exp, env, hint)
         if isinstance(exp, Call):
             return self.infer_call(exp, env)
         raise TypeCheckException(f"Unknown expression {exp}.")
+
+    def infer_guard(self, exp: Guard, env: Environment, hint: Optional[Type]) -> Tuple[Type, Effects]:
+        effects: Effects = frozenset()
+        for condition, _ in exp.cases:
+            t, condition_effects = self.infer(condition, env, BOOLEAN)
+            if not self.context.fits(t, BOOLEAN):
+                raise error_at(f"The condition `{condition.source}` of the guard should be Boolean, but is "
+                               f"{self.context.show(t)}.", condition.position)
+            effects |= condition_effects
+        values = [value for _, value in exp.cases] + [exp.otherwise]
+        result: Type = self.context.fresh()
+        for value in values:
+            t, value_effects = self.infer(value, env, hint if hint is not None else result)
+            if not self.context.fits(t, result):
+                raise error_at(f"The cases of a guard must have the same type, but `{values[0].source}` is "
+                               f"{self.context.show(result)}, and `{value.source}` is {self.context.show(t)}.",
+                               value.position)
+            effects |= value_effects
+        return result, effects
 
     def infer_lambda(self, exp: Lambda, env: Environment, hint: Optional[Type]) -> Tuple[Type, Effects]:
         expected = self.context.zonk(hint) if hint is not None else None
@@ -342,7 +381,8 @@ class ExpressionChecker:
                 if index == 0:
                     raise error_at(
                         f"`{exp.function.source}` is {self.context.show(function)}, not a function, so it can't be "
-                        f"applied to `{arg.source}` in `{exp.source}`.", arg.position)
+                        f"applied to `{arg.source}` in `{exp.source}`." + self.prefix_hint(exp.function, arg, env),
+                        arg.position)
                 raise error_at(
                     f"`{exp.function.source}` takes {index} argument{'s' if index > 1 else ''}, but gets "
                     f"{len(exp.args)} in `{exp.source}`.", arg.position)
@@ -362,12 +402,28 @@ class ExpressionChecker:
                 raise error_at(
                     f"Argument `{arg.source}` of type {self.context.show(arg_type)} does not fit parameter of type "
                     f"{self.context.show(function.param)} of `{exp.function.source}`."
-                    + section_explanation(arg, self.context.resolve(function.param)),
+                    + section_explanation(arg, self.context.resolve(function.param)) + left_argument_hint(exp, arg),
                     arg.position)
             effects |= arg_effects | function.effects
             function = function.result
         return function, effects
 
+
+    def prefix_hint(self, value: Expression, arg: Expression, env: Environment) -> str:
+        """For `c isWord` with a prefix `isWord`: the name is an argument of `c`, not applied to it."""
+        if not isinstance(arg, Variable) or arg.source != arg.name:
+            return ""
+        snapshot = self.context.snapshot()
+        try:
+            t = self.context.resolve(self.infer(arg, env)[0])
+        except TypeCheckException:
+            return ""
+        finally:
+            self.context.restore(snapshot)
+        if not isinstance(t, FunctionType):
+            return ""
+        return f" (`{arg.name}` takes no argument from its left. Write `{arg.name} {value.source}`, " \
+               f"or `{value.source} |> {arg.name}`.)"
 
     def infer_argument(self, arg: Expression, env: Environment, param: Type) -> Tuple[Type, Effects]:
         """A lambda is checked with the type of the parameter, so its parameters get their types from there. If that

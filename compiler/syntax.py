@@ -184,6 +184,21 @@ class Sequence(Expression):
     second: Expression
 
 
+@dataclass(frozen=True)
+class Let(Expression):
+    """`name = value`, as a step: `value` is evaluated once, and `body` (the steps after it) can use it as `name`."""
+    name: str
+    value: Expression
+    body: Expression
+
+
+@dataclass(frozen=True)
+class Guard(Expression):
+    """`| condition -> value | ... | else -> otherwise`: the value of the first case whose condition is true."""
+    cases: Tuple[Tuple[Expression, Expression], ...]
+    otherwise: Expression
+
+
 SECTION_PARAMETER = "#"
 
 
@@ -203,6 +218,11 @@ def describe(exp: Expression) -> str:
         return f"(\\{' '.join(p.name for p in exp.params)} -> {describe(exp.body)})"
     if isinstance(exp, Sequence):
         return f"({describe(exp.first)} ; {describe(exp.second)})"
+    if isinstance(exp, Let):
+        return f"({exp.name} = {describe(exp.value)} ; {describe(exp.body)})"
+    if isinstance(exp, Guard):
+        cases = " ".join(f"| {describe(c)} -> {describe(v)}" for c, v in exp.cases)
+        return f"({cases} | else -> {describe(exp.otherwise)})"
     return str(exp)
 
 

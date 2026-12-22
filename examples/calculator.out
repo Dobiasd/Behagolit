@@ -6,3 +6,5 @@
 (1 + 2 = error
 1 + = error
 2 ** 3 = error
+1 / 0 = error
+6 / (3 - 3) = error

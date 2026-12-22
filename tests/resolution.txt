@@ -105,3 +105,26 @@ unknown 1  =>  error: line 1, column 1: Unknown name `unknown`.
 [+ 1, \x -> x]  =>  (Node (\# -> (+ # 1)) (Node (\x -> x) Empty))
 []  =>  Empty
 [1] map square  =>  (map (Node 1 Empty) square)
+
+# Guards: `| condition -> value`, ending with `| else -> value`. A `|` ends the value of a case (and a lambda in it).
+| 1 < 2 -> "a" | else -> "b"  =>  (| (< 1 2) -> "a" | else -> "b")
+| numbers sum > 5 -> numbers map \x -> x * 2 | else -> numbers  =>  (| (> (sum numbers) 5) -> (map numbers (\x -> (* x 2))) | else -> numbers)
+# A guard can be the value of a case. It ends with its own `else` case.
+| true -> | false -> 1 | else -> 2 | else -> 3  =>  (| true -> (| false -> 1 | else -> 2) | else -> 3)
+# A condition ends at the `->`, also after a lambda.
+| numbers any \x -> x > 2 -> "yes" | else -> "no"  =>  (| (any numbers (\x -> (> x 2))) -> "yes" | else -> "no")
+\x -> | x > 0 -> x | else -> 0 - x  =>  (\x -> (| (> x 0) -> x | else -> (- 0 x)))
+(| true -> 1 | else -> 2) + 1  =>  (+ (| true -> 1 | else -> 2) 1)
+| true -> 1  =>  error: line 1, column 11: Expected `| else -> ...` as the last case of the guard.
+| true -> 1 | else -> 2 | false -> 3  =>  error: line 1, column 25: Unexpected `|`. A guard ends with its `| else -> ...` case, and it starts an expression: as an argument, it needs parentheses.
+inc | true -> 1 | else -> 2  =>  error: line 1, column 5: Unexpected `|`. A guard ends with its `| else -> ...` case, and it starts an expression: as an argument, it needs parentheses.
+| true 1 | else -> 2  =>  error: line 1, column 10: Expected -> after the condition, but found `|`.
+
+# Steps that name a value: `name = value`. The steps after it can use the name.
+x = numbers sum ; x * x  =>  (x = (sum numbers) ; (* x x))
+x = 1 ; y = x + 1 ; printLine (intToStr y)  =>  (x = 1 ; (y = (+ x 1) ; (printLine (intToStr y))))
+x = 1  =>  error: line 1, column 1: `x = ...` is the last step, so nothing uses `x`.
+X = 1 ; X  =>  error: line 1, column 1: Names of steps start with a lowercase letter: `X`.
+
+# A parameter named like an operator is used like one.
+\<>:(Integer _ Integer -> Integer) -> numbers sum <> numbers length * 2  =>  (\<> -> (<> (sum numbers) (* (length numbers) 2)))

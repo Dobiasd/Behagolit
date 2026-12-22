@@ -1,0 +1,46 @@
+# Guards (`| condition -> value`), and steps that name a value (`name = value`).
+
+classify:String n:Integer =
+    | n < 0 -> "negative"
+    | n == 0 -> "zero"
+    | else -> "positive"
+
+# A guard as the value of a case, on lines of its own.
+size:String n:Integer =
+    | n < 10 ->
+        | n < 5 -> "small"
+        | else -> "medium"
+    | else -> "large"
+
+parity:String n:Integer = | n % 2 == 0 -> "even" | else -> "odd"
+
+# A guard as the body of a lambda, on the lines under it.
+# (Like a lambda, the `else` case extends as far as possible.)
+signs:List[String] xs:List[Integer] _ = xs map \x ->
+    | x < 0 -> "-"
+    | else -> "+"
+
+# A parameter named like an operator binds like one.
+combine:Integer a:Integer _ <>:(Integer _ Integer -> Integer) b:Integer = a <> b * 2
+
+main:None ! Input, Output =
+    printLine (classify (0 - 3))
+    [1, 0, 7, 12] map classify joinedWith ", " |> printLine
+    [3, 7, 12] map size joinedWith ", " |> printLine
+    parity 3 |> printLine
+    [1, 0 - 1, 2] signs joinedWith "" |> printLine
+    name = readLine
+    printLine ("Hello, " ++ name ++ "!")
+    # A line that is missing its left argument continues the value of the step before.
+    count = readLine
+    |> strToInt
+    | count > 2 -> printLine "many"
+    | else -> printLine "few"
+    printLine (intToStr (1 combine (+) 3))
+    # An assertion: a step of type None without effects is allowed, because it can fail.
+    | count < 0 -> fail "negative"
+    | else -> none
+    x = 1 ; y = x + 1 ; printLine (intToStr (x + y))
+    # The value of a step is evaluated once, where the step is.
+    line = readLine
+    printLine (line ++ line)

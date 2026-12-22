@@ -14,6 +14,7 @@ main:None ! Input, Output =
 counted:List[Count] words:List[String] _ = words fold add Empty
 
 add:List[Count] counts:List[Count] _ word:String =
-    ifElse (counts any isWord) (counts map increment) (counts append [Count word 1])
+    | counts any isWord -> counts map increment
+    | else -> counts append [Count word 1]
     isWord:Boolean c:Count = c Count.word == word
-    increment:Count c:Count = ifElse (isWord c) (Count word (c Count.times + 1)) c
+    increment:Count c:Count = | isWord c -> Count word (c Count.times + 1) | else -> c

@@ -49,6 +49,16 @@ rules.
 Types start with an uppercase letter, type variables (generics) with a lowercase letter. Every definition has a type
 annotation.
 
+A guard chooses between several cases. Only the chosen value is evaluated:
+
+```
+fizzBuzz:String n:Integer =
+    | n % 15 == 0 -> "FizzBuzz"
+    | n % 3 == 0 -> "Fizz"
+    | n % 5 == 0 -> "Buzz"
+    | else -> intToStr n
+```
+
 ## Types
 
 A type definition lists its constructors, each with its fields:
@@ -74,8 +84,9 @@ field, which is postfix: `p Point.x`.
 
 ## Evaluation and effects
 
-Evaluation is strict: the arguments of a function are evaluated from left to right before it's called. Only
-`ifElse`, `&&`, `||` and `T.match` evaluate just the arguments they need (when they get all of them at once).
+Evaluation is strict: the arguments of a function are evaluated from left to right before it's called. Only guards,
+`ifElse`, `&&`, `||` and `T.match` evaluate just the parts they need (the built-ins when they get all their arguments
+at once).
 
 A definition that has side effects declares them with `!` after its type: `main:None ! Input, Output`. There are
 two effects: `Input` (`readLine`, `readLines`) and `Output` (`printLine`). Function types carry their effects, too.
@@ -99,14 +110,25 @@ main:None ! Input, Output =
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 ```
 
-The value of a step (except the last one) is not used, so a step without effects would do nothing. That's an error,
-so a line that was meant to continue the previous one can't be silently ignored.
+A step `name = value` evaluates `value` once, and the steps after it can use `name`:
+
+```
+main:None ! Input, Output =
+    printLine "Your name?"
+    name = readLine
+    | name == "" -> printLine "Hello, stranger!"
+    | else -> printLine ("Hello, " ++ name ++ "!")
+```
+
+The value of a step (except the last one) is not used, so a step without effects would do nothing. That's an error
+(unless the step is of type `None`, like the assertion `| bad -> fail "..." | else -> none`), so a line that was meant
+to continue the previous one can't be silently ignored.
 
 A long expression continues on the lines indented under it (see [rule 9](Ubiquefix.md)).
 
 A definition without parameters is evaluated when it's first used. A pure one keeps its value (once per call of the
 function it's defined in, for sub-definitions); one with effects runs again at each use, so
-`line:String ! Input = readLine` reads a new line each time. `readLines` reads all remaining lines into a list:
+`line:String ! Input = readLine` reads a new line each time (to read it once, use a step: `line = readLine`). `readLines` reads all remaining lines into a list:
 `readLines map strToInt sum |> intToStr |> printLine` prints the sum of the numbers in the input.
 
 ### Effect variables

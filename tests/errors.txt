@@ -90,9 +90,13 @@ f:Integer a:Integer b:Integer _ = a
 f:Integer g:(Integer, Integer _ -> Integer) = 1
 --> error: line 1, column 33: Only one parameter can be on the left of the _.
 
-### a parameter named like an operator
+### a parameter named like an operator, but not infix
 f:Integer ++:Integer = 1
---> error: line 1, column 11: A parameter can't be named like an operator: `++`.
+--> error: line 1, column 11: `++` is named like an operator, so it needs the type of an infix function, like `++:(Integer _ Integer -> Integer)`.
+
+### a lambda parameter named like an operator
+f:(Integer -> Integer) = \++ -> 1
+--> error: line 1, column 27, in `f`: `++` is named like an operator, so it needs the type of an infix function, like `++:(Integer _ Integer -> Integer)`.
 
 ### `|>` can't be defined
 |>:Integer a:Integer _ b:Integer = a
@@ -225,8 +229,37 @@ main:None ! Output = [1] length |> intToStr |> printLine
 main:None ! Output = "abc" split "" joinedWith "," |> printLine
 --> error: `split`: The separator is empty. (`characters` splits a string into its characters.)
 
-### a pure step that only fails
+### an assertion: a pure step of type None, which can only fail
 main:None ! Output =
-    ifElse false (fail "x") none
-    printLine "ok"
---> error: line 2, column 5, in `main`: The value of `ifElse false (fail "x") none` is not used, and it has no effects.
+    printLine "before"
+    | 1 > 2 -> none
+    | else -> fail "1 is not greater than 2."
+    printLine "after"
+--> error: 1 is not greater than 2.
+
+### a pure step that is a bare `fail`
+main:None ! Output =
+    fail "Stop."
+    printLine "after"
+--> error: Stop.
+
+### a guard without an `else` case
+sign:Integer n:Integer =
+    | n < 0 -> 0 - 1
+    | n > 0 -> 1
+--> error: line 3, column 16, in `sign`: Expected `| else -> ...` as the last case of the guard.
+
+### a step that names a value, as the last step
+main:None ! Input =
+    line = readLine
+--> error: line 2, column 5, in `main`: `line = ...` is the last step, so nothing uses `line`.
+
+### a prefix function after its argument
+isWord:Boolean s:String = s != " "
+main:Boolean = "a" isWord
+--> error: line 2, column 20, in `main`: `"a"` is String, not a function, so it can't be applied to `isWord` in `"a" isWord`. (`isWord` takes no argument from its left. Write `isWord "a"`, or `"a" |> isWord`.)
+
+### a prefix function takes single atoms
+show:String xs:List[Integer] = xs map intToStr joinedWith ","
+main:None ! Output = show [1, 2] takeWhile (< 3) |> printLine
+--> error: line 2, column 22, in `main`: Argument `show [1, 2]` of type String does not fit parameter of type List[?] of `takeWhile`. (`show` takes its arguments as single atoms, so `show [1, 2]` is the left argument of `takeWhile`.)

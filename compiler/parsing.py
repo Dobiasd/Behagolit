@@ -13,11 +13,11 @@ from typing import Callable, Dict, FrozenSet, List, Optional, Tuple, Type as PyT
 from .errors import ParseException
 from .lexing import is_operator, operator_precedence, Token, Name, Assignment, StringConstant, IntegerConstant, \
     LineEnd, BoolConstant, LeftParenthesis, RightParenthesis, Colon, Arrow, Comma, ColonEqual, NoneConstant, \
-    VerticalBar, ScopeOpen, ScopeClose, Hole, LeftBracket, RightBracket, Bang, Backslash, Pipe, \
+    VerticalBar, ScopeOpen, ScopeClose, Hole, LeftBracket, RightBracket, Bang, Backslash, Pipe, Else, \
     Sequence as SequenceToken
 from .syntax import Type, TypeName, TypeVariable, FunctionType, Expression, Literal, Variable, Call, Lambda, \
-    Sequence, Parameter, Definition, Constructor, TypeDefinition, TypeDefinitions, Shape, VALUE, KNOWN_EFFECTS, \
-    SECTION_PARAMETER, function_type
+    Sequence, Let, Guard, Parameter, Definition, Constructor, TypeDefinition, TypeDefinitions, Shape, VALUE, \
+    KNOWN_EFFECTS, SECTION_PARAMETER, function_type
 
 T = TypeVar("T", bound=Token)
 
@@ -182,10 +182,14 @@ class ExpressionParser(TokenReader):
         return f"{self.carried.source} {text}" if start == 0 and self.carried is not None else text
 
     def at_end(self) -> bool:
-        return self.peek() is None or self.at(RightParenthesis, RightBracket, Comma)
+        """`|` ends the case of a guard (and everything in it), `->` ends its condition."""
+        return self.peek() is None or self.at(RightParenthesis, RightBracket, Comma, VerticalBar, Arrow)
 
     def finish(self) -> None:
         if self.peek() is not None:
+            if self.at(VerticalBar):
+                raise self.error("Unexpected `|`. A guard ends with its `| else -> ...` case, and it starts an "
+                                 "expression: as an argument, it needs parentheses.")
             raise self.error(f"Unexpected {describe_token(self.tokens[self.pos])}.")
 
     def full_expression(self, scope: Scope) -> Expression:
@@ -196,26 +200,45 @@ class ExpressionParser(TokenReader):
         result = self.sequence(scope, section)
         return wrap_section(result, section[0], self.position(start), self.source(start))
 
-    def sequence(self, scope: Scope, section: Optional[List[bool]], left: Optional[Expression] = None) -> Expression:
-        """Steps separated by `;`. If `left` is given, the first step continues it."""
-        start = self.pos
-        parts = [self.expression(0, scope, section, left)]
-        while self.at(SequenceToken):
+    def sequence(self, scope: Scope, section: Optional[List[bool]]) -> Expression:
+        """Steps separated by `;`."""
+        steps, _ = self.steps(scope, section)
+        return fold_steps(steps)
+
+    def steps(self, scope: Scope, section: Optional[List[bool]], left: Optional[Expression] = None) \
+            -> Tuple[List[Step], Scope]:
+        """Steps separated by `;`, and the scope after them, with the names they bind (`name = value`).
+        If `left` is given, the first step continues it."""
+        steps: List[Step] = []
+        while True:
+            if left is None and self.at(Name) and isinstance(self.peek(1), Assignment):
+                token = self.next()
+                assert isinstance(token, Name)
+                self.next()
+                check_parameter_name(token.value, lambda message: self.error(message, token), kind="Names of steps")
+                if self.at_end() and not self.at(VerticalBar):
+                    raise self.error(f"Expected a value for `{token.value}` after `=`.")
+                value = self.expression(0, scope, None)
+                steps.append(Step(value, token.value, (token.line, token.column)))
+                scope = Scope({token.value: VALUE}, scope)
+            else:
+                steps.append(Step(self.expression(0, scope, section if not steps else None, left)))
+            left = None
+            if not self.at(SequenceToken):
+                return steps, scope
             self.next()
-            if self.at_end():
+            if self.at_end() and not self.at(VerticalBar):
                 raise self.error("Expected an expression after `;`.")
-            parts.append(self.expression(0, scope, None))
-        result = parts[-1]
-        for part in reversed(parts[:-1]):
-            result = Sequence(part, result, position=part.position, source=self.source(start))
-        return result
 
     def continues(self, scope: Scope) -> bool:
         """Whether a line starts with a name that is missing its left argument, or with `|>`."""
         token = self.peek()
         if isinstance(token, Pipe):
             return True
-        return isinstance(token, Name) and self.lookup(token, scope).left == 1
+        if not isinstance(token, Name) or isinstance(self.peek(1), Assignment):
+            return False
+        shape = scope.lookup(token.value)
+        return shape is not None and shape.left == 1
 
     def expression(self, min_level: int, scope: Scope, section: Optional[List[bool]],
                    left: Optional[Expression] = None) -> Expression:
@@ -260,6 +283,8 @@ class ExpressionParser(TokenReader):
         """The start of an expression."""
         start = self.pos
         token = self.peek()
+        if isinstance(token, VerticalBar):
+            return self.guard(scope)
         if token is None or self.at_end() or self.at(SequenceToken, Pipe):
             raise self.error("Expected an expression.")
         if isinstance(token, Name):
@@ -308,6 +333,33 @@ class ExpressionParser(TokenReader):
         self.pos -= 1
         raise self.error(f"Unexpected {describe_token(token)}.")
 
+    def guard(self, scope: Scope) -> Expression:
+        """`| condition -> value | ... | else -> value`. It ends with its `else` case, whose value extends as far as
+        possible, like the body of a lambda. A `|` ends the value of a case, so guards can be nested."""
+        start = self.pos
+        cases: List[Tuple[Expression, Expression]] = []
+        while True:
+            if not self.at(VerticalBar):
+                raise self.error("Expected `| else -> ...` as the last case of the guard.")
+            self.next()
+            if self.at(Else):
+                self.next()
+                self.expect(Arrow, "-> after `else`")
+                otherwise = self.case_value(scope)
+                return Guard(tuple(cases), otherwise, position=self.position(start), source=self.source(start))
+            if self.at_end():
+                raise self.error("Expected a condition after `|`.")
+            condition = self.expression(0, scope, None)
+            if self.at(SequenceToken):
+                raise self.error("Unexpected `;` in the condition of a guard.")
+            self.expect(Arrow, "-> after the condition")
+            cases.append((condition, self.case_value(scope)))
+
+    def case_value(self, scope: Scope) -> Expression:
+        if self.at_end() and not self.at(VerticalBar):
+            raise self.error("Expected a value after `->`.")
+        return self.full_expression(scope)
+
     def list_literal(self, scope: Scope, start: int) -> Expression:
         """`[a, b, c]` is `Node a (Node b (Node c Empty))`."""
         elements: List[Expression] = []
@@ -348,13 +400,13 @@ class ExpressionParser(TokenReader):
             if self.at(Colon):
                 self.next()
                 param_type, param_shape = self.type_with_shape()
-            check_parameter_name(token.value, self.error)
+            check_parameter_name(token.value, lambda message: self.error(message, token), param_shape)
             shapes[token.value] = param_shape
             params.append(Parameter(token.value, param_type, param_shape, position=(token.line, token.column)))
         if not params:
             raise self.error("A lambda needs at least one parameter.")
         self.expect(Arrow, "->")
-        if self.at_end():
+        if self.at_end() and not self.at(VerticalBar):
             raise self.error("Expected the body of the lambda.")
         body = self.full_expression(Scope(shapes, scope))
         return Lambda(tuple(params), body, position=self.position(start), source=self.source(start))
@@ -389,11 +441,19 @@ class ExpressionParser(TokenReader):
         return shape
 
 
-def check_parameter_name(name: str, error: Callable[[str], ParseException]) -> None:
+def check_parameter_name(name: str, error: Callable[[str], ParseException], shape: Optional[Shape] = None,
+                         kind: str = "Parameter names") -> None:
+    """Parameters and the names of steps (`name = value`) are lowercase. A parameter can be an operator if its type
+    has the shape of one, like `<>:(Integer _ Integer -> Integer)`."""
     if is_operator(name):
-        raise error(f"A parameter can't be named like an operator: `{name}`.")
+        if kind != "Parameter names":
+            raise error(f"{kind} can't be operators: `{name}`.")
+        if shape != Shape(1, 1):
+            raise error(f"`{name}` is named like an operator, so it needs the type of an infix function, "
+                        f"like `{name}:(Integer _ Integer -> Integer)`.")
+        return
     if not is_lowercase(name):
-        raise error(f"Parameter names start with a lowercase letter: `{name}`.")
+        raise error(f"{kind} start with a lowercase letter: `{name}`.")
 
 
 def wrap_section(exp: Expression, is_section: bool, position: Tuple[int, int], source: str) -> Expression:
@@ -402,22 +462,47 @@ def wrap_section(exp: Expression, is_section: bool, position: Tuple[int, int], s
     return Lambda((Parameter(SECTION_PARAMETER),), exp, position=position, source=source)
 
 
+@dataclass
+class Step:
+    """A step of a sequence. With a `name`, it's `name = expression`, and the steps after it can use `name`."""
+    expression: Expression
+    name: Optional[str] = None
+    position: Optional[Tuple[int, int]] = None
+
+
+def fold_steps(steps: List[Step]) -> Expression:
+    last = steps[-1]
+    if last.name is not None:
+        raise ParseException(f"`{last.name} = ...` is the last step, so nothing uses `{last.name}`.",
+                             position=last.position)
+    result = last.expression
+    for step in reversed(steps[:-1]):
+        if step.name is not None:
+            result = Let(step.name, step.expression, result, position=step.position,
+                         source=f"{step.name} = {step.expression.source} ; {result.source}")
+        else:
+            result = Sequence(step.expression, result, position=step.expression.position,
+                              source=f"{step.expression.source} ; {result.source}")
+    return result
+
+
 def parse_body(body: List[List[Token]], scope: Scope, lines: List[str]) -> Expression:
     """The lines of a body. Each line is a step, like after a `;`, unless it starts with a name that is missing its
     left argument (or with `|>`): then it continues the previous line, which is that argument."""
     section = [False]
-    steps: List[Expression] = []
+    steps: List[Step] = []
     for index, tokens in enumerate(body):
         parser = ExpressionParser(tokens, lines)
         if index > 0 and parser.continues(scope):
-            parser = ExpressionParser(tokens, lines, steps[-1])
-            steps[-1] = parser.sequence(scope, None, steps[-1])
+            last = steps.pop()
+            parser = ExpressionParser(tokens, lines, last.expression)
+            new_steps, scope = parser.steps(scope, None, last.expression)
+            new_steps[0] = Step(new_steps[0].expression, last.name, last.position)
         else:
-            steps.append(parser.sequence(scope, section if index == 0 else None))
+            new_steps, scope = parser.steps(scope, section if index == 0 else None)
+        steps += new_steps
         parser.finish()
-    result = steps[-1]
-    for step in reversed(steps[:-1]):
-        result = Sequence(step, result, position=step.position, source=f"{step.source} ; {result.source}")
+    result = fold_steps(steps)
     first = body[0][0]
     return wrap_section(result, section[0], (first.line, first.column), result.source)
 
@@ -452,7 +537,7 @@ class Parser(TokenReader):
             else:
                 token = self.peek()
                 param_name, param_type, param_shape = self.typed_name()
-                check_parameter_name(param_name, lambda message: self.error(message, token))
+                check_parameter_name(param_name, lambda message: self.error(message, token), param_shape)
                 params.append(Parameter(param_name, param_type, param_shape,
                                         position=(token.line, token.column) if token else None))
         self.expect(Assignment, "=")
@@ -473,6 +558,9 @@ class Parser(TokenReader):
                     raise self.error("A line of a body can't be indented further.")
                 elif continues_first_line:
                     body[0] += self.line_tokens() + self.continuation()
+                elif self.at(VerticalBar) and body and any(isinstance(t, VerticalBar) for t in body[-1]):
+                    # The next case of a guard on the line before.
+                    body[-1] += self.line_tokens() + self.continuation()
                 else:
                     body.append(self.line_tokens() + self.continuation())
             self.expect(ScopeClose, "the end of the indented block")
@@ -599,7 +687,7 @@ def describe_token(token: Token) -> str:
     names = {LineEnd: "the end of the line", ScopeOpen: "an indentation", ScopeClose: "the end of a block",
              LeftParenthesis: "`(`", RightParenthesis: "`)`", LeftBracket: "`[`", RightBracket: "`]`",
              Comma: "`,`", Colon: "`:`", Assignment: "`=`", ColonEqual: "`:=`", Arrow: "`->`", VerticalBar: "`|`",
-             Hole: "`_`", NoneConstant: "`none`", Bang: "`!`", Backslash: "`\\`", Pipe: "`|>`",
+             Hole: "`_`", NoneConstant: "`none`", Bang: "`!`", Backslash: "`\\`", Pipe: "`|>`", Else: "`else`",
              SequenceToken: "`;`"}
     return names.get(type(token), type(token).__name__)
 

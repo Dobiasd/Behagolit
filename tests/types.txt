@@ -65,3 +65,16 @@ Point 1 2 |> Point.x  =>  Integer
 Nothing  =>  Maybe[?]
 # Accessors only exist for types with a single constructor.
 (Circle 1) Shape.radius  =>  error: line 1, column 12: Unknown name `Shape.radius`.
+# Guards
+| true -> 1 | else -> 2  =>  Integer
+| true -> printLine "a" | else -> none  =>  None ! Output
+| readLine == "y" -> 1 | else -> 2  =>  Integer ! Input
+| 1 -> 1 | else -> 2  =>  error: line 1, column 3: The condition `1` of the guard should be Boolean, but is Integer.
+| true -> 1 | else -> "b"  =>  error: line 1, column 23: The cases of a guard must have the same type, but `1` is Integer, and `"b"` is String.
+| true -> Empty | else -> [1]  =>  List[Integer]
+# Steps that name a value
+x = readLine ; x ++ x  =>  String ! Input
+f = (\x -> x + 1) ; f 2  =>  Integer
+# A lambda extends as far as possible, also over `;`.
+f = \x -> x + 1 ; f 2  =>  error: line 1, column 19: Unknown name `f`.
+x = 1 ; x ++ "a"  =>  error: line 1, column 9: Argument `x` of type Integer does not fit parameter of type String of `++`.

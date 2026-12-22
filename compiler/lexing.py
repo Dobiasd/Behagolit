@@ -98,6 +98,11 @@ class VerticalBar(Token):
 
 
 @dataclass(frozen=True)
+class Else(Token):
+    """`else`, the last case of a guard: `| x < 0 -> "negative" | else -> "not negative"`."""
+
+
+@dataclass(frozen=True)
 class Bang(Token):
     """`!`, followed by the effects of a function, e.g. `(String -> None ! Output)`."""
 
@@ -161,6 +166,7 @@ WORDS: Dict[str, Callable[..., Token]] = {
     "true": lambda **pos: BoolConstant(True, **pos),
     "false": lambda **pos: BoolConstant(False, **pos),
     "none": NoneConstant,
+    "else": Else,
     "_": Hole,
 }
 

@@ -1,5 +1,6 @@
 """Evaluates the definitions of a program, strictly: arguments are evaluated (from left to right) before a
-function is called. Only the lazy built-ins (`ifElse`, `&&`, `||`, `T.match`) evaluate just the arguments they need.
+function is called. Only guards and the lazy built-ins (`ifElse`, `&&`, `||`, `T.match`) evaluate just the parts they
+need.
 """
 
 from __future__ import annotations
@@ -7,7 +8,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Sequence as PySequence, Union
 
 from .errors import BehagolitError
-from .syntax import Expression, Literal, Variable, Call, Lambda, Sequence, Definition
+from .syntax import Expression, Literal, Variable, Call, Lambda, Sequence, Let, Guard, Definition
 from .values import Function, Primitive, Value, apply
 
 
@@ -105,4 +106,11 @@ def evaluate(exp: Expression, env: Environment) -> Value:
     if isinstance(exp, Sequence):
         evaluate(exp.first, env)
         return evaluate(exp.second, env)
+    if isinstance(exp, Let):
+        return evaluate(exp.body, Environment({exp.name: evaluate(exp.value, env)}, env))
+    if isinstance(exp, Guard):
+        for condition, value in exp.cases:
+            if evaluate(condition, env):
+                return evaluate(value, env)
+        return evaluate(exp.otherwise, env)
     raise RuntimeError(f"Unknown expression {exp}.")

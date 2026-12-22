@@ -5,4 +5,8 @@ main:None ! Output = 1 upTo 15 map fizzBuzz joinedWith ", " |> printLine
 # `divisibleBy` is infix. `n divisibleBy 3` reads like a sentence.
 divisibleBy:Boolean n:Integer _ d:Integer = n % d == 0
 
-fizzBuzz:String n:Integer = ifElse (n divisibleBy 15) "FizzBuzz" (ifElse (n divisibleBy 3) "Fizz" (ifElse (n divisibleBy 5) "Buzz" (intToStr n)))
+fizzBuzz:String n:Integer =
+    | n divisibleBy 15 -> "FizzBuzz"
+    | n divisibleBy 3 -> "Fizz"
+    | n divisibleBy 5 -> "Buzz"
+    | else -> intToStr n

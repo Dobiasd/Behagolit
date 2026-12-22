@@ -104,6 +104,12 @@ applyPrefix:Integer f:(Integer, Integer -> Integer) = f 40 2
 A constant whose type is a function gets its shape from its type, too:
 `sumOfSquares:(List[Integer] _ -> Integer) = map square sum` is used as `numbers sumOfSquares`.
 
+A parameter can be named like an operator if its type is that of an infix function. Then it binds like an operator:
+
+```
+combine:Integer a:Integer _ <>:(Integer _ Integer -> Integer) b:Integer = a <> b * 2   # a <> (b * 2)
+```
+
 ### Rules
 
 An expression is read from left to right:
@@ -127,31 +133,54 @@ An expression is read from left to right:
    looser than all operators: `1 + 2 |> square` is `square (1 + 2)`. It's mainly for prefix functions:
    `numbers sum |> intToStr |> printLine`.
 6. **`;`** separates the steps of a sequence (`printLine "a" ; printLine "b"`) and binds loosest of all.
-7. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis or the end of the line,
-   including any `;`. So `numbers map \x -> x * 2` works without parentheses, but `numbers map (\x -> x * 2) sum`
-   needs them.
+7. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis, the next `|` (of a guard), or
+   the end of the line, including any `;`. So `numbers map \x -> x * 2` works without parentheses, but
+   `numbers map (\x -> x * 2) sum` needs them.
 8. **Lines**: a body can start on the line after the `=` and go on over several indented lines (before the
    sub-definitions). Each line is a step, like after a `;`, unless it starts with a name that is missing its left argument, or with `|>`: then it continues the previous
-   line, whose whole expression is that argument. A line ends a lambda.
+   line, whose whole expression is that argument. A line ends a lambda. A line that starts with `|` continues the
+   line before it if that one has a guard (rule 10), too.
 9. **Indentation**: a line indented under another one continues it, as if both were one line. A body that starts on
    the line of the `=` counts as indented less than the block under it, so the lines under it (before the
-   sub-definitions) continue it, and are not steps. This is how a long
-   expression, like a nested `ifElse` or a list, goes over several lines:
+   sub-definitions) continue it, and are not steps. This is how a long expression, like a list, goes over several
+   lines:
+
+   ```
+   winningLines:List[List[Integer]] = [
+       [0, 1, 2], [3, 4, 5], [6, 7, 8],
+       [0, 3, 6], [1, 4, 7], [2, 5, 8],
+       [0, 4, 8], [2, 4, 6]]
+   ```
+10. **Guards** `| condition -> value | ... | else -> value` choose the value of the first case whose condition is
+    true; only that value is evaluated. The `else` case is required, and ends the guard. A guard starts an expression
+    (like a lambda, it's not an atom), and a `|` ends the value of a case, so guards can be nested without
+    parentheses. The value of the `else` case extends as far as possible, like the body of a lambda. A condition ends
+    at its `->`.
+
+    ```
+    classify:String n:Integer =
+        | n < 0 -> "negative"
+        | n == 0 -> "zero"
+        | else -> "positive"
+    ```
+11. **Named steps**: a step `name = value` evaluates `value` once, and the steps after it can use it as `name`
+    (without a type annotation; it's inferred). That's how a program uses an input, for example:
+
+    ```
+    play:None ! Input, Output board:List[String] _ player:String =
+        board show
+        printLine (player ++ ", your move:")
+        cell = readLine
+        | board isFree cell -> board replaceAt (strToInt cell - 1) player |> next
+        | else -> printLine "That's not possible." ; board play player
+    ```
+
+    A named step can't be the last one (nothing would use it).
+
+A whole body with steps:
 
 ```
-winningLines:List[List[Integer]] = [
-    [0, 1, 2], [3, 4, 5], [6, 7, 8],
-    [0, 3, 6], [1, 4, 7], [2, 5, 8],
-    [0, 4, 8], [2, 4, 6]]
-
-moreTerms:Parsed left:Parsed _ =
-    ifElse (left nextIs "+") (left combine (+) term moreTerms)
-        (ifElse (left nextIs "-") (left combine (-) term moreTerms)
-            left)
-```
-
-```
-main:None ! Output =
+main:None ! Input, Output =
     printLine "Squares:"
     numbers forEach \x -> printLine (intToStr (x * x))
     printLine "Their sum:"
@@ -160,6 +189,9 @@ main:None ! Output =
     sum
     |> intToStr
     |> printLine
+    name = readLine
+    | name == "" -> printLine "Bye."
+    | else -> printLine ("Bye, " ++ name ++ ".")
 ```
 
 `(name)` is the function itself, whatever its shape: `(+) 1 2` is `3`, and `(plus2) |> f` passes `plus2` to `f`
@@ -250,6 +282,14 @@ have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 
   the previous one, but doesn't, is not silently ignored. (A consequence: an assertion like
   `ifElse bad (fail "...") none` can't be a step of its own, because `fail` is pure. It has to wrap the rest instead:
   `ifElse bad (fail "...") (...)`.)
+  Exception: a step of type `None` is allowed without effects, because it can only fail, like the assertion
+  `| bad -> fail "..." | else -> none`. A line meant to continue the one before is very unlikely to be of type `None`.
+- Guards are syntax, not a function: their cases are evaluated only when needed, the errors name the guard and its
+  cases, and a `|` (which is reserved) ends a case, so they nest. `ifElse` stays, for short cases on one line.
+- Named steps (`name = value`) are the way to evaluate something once and use it several times. A sub-definition
+  without parameters that has effects runs again at each use instead, like a function without parameters.
+- Parameters can be named like operators (if their type is infix), so a function passed in can bind like an operator.
+  Names made of symbols are operators everywhere.
 
 ### Is it good?
 
@@ -290,3 +330,14 @@ What is still awkward:
 - Several branches need nested `ifElse`. A multi-way conditional (guards) would read better.
 - A sub-definition with effects runs again on each use, so `move:String ! Input = readLine` can't be used to name
   an input. The way out is a helper function: `readLine |> move`.
+
+What changed after that:
+
+- Guards (rule 10) replaced the nested `ifElse`s.
+- Named steps (rule 11) replaced helpers like `readLine |> move`: `cell = readLine`.
+- An assertion like `| bad -> fail "..." | else -> none` can be a step: steps of type `None` don't need effects.
+- `combine` in the calculator gets its operator as a parameter named `<>`, so `left Parsed.value <> right Parsed.value`
+  needs no parentheses. For named infix functions, the rule stays: they take atoms on their right.
+- The type errors for the two typical shape mistakes explain them: `"a" isWord` says that `isWord` takes no argument
+  from its left, and `show [1, 2] takeWhile (< 3)` says that `show [1, 2]` is the left argument of `takeWhile`.
+- The calculator shows `error` for a division by zero, instead of stopping.

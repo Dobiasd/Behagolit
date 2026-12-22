@@ -1,5 +1,5 @@
 # A calculator: reads arithmetic expressions, one per line, and prints their values.
-# For example, `2 * (3 + 4) - -1` is 15.
+# For example, `2 * (3 + 4) - -1` is 15. An expression that can't be parsed, or a division by zero, gives `error`.
 
 Token := Number value:Integer | Symbol text:String
 
@@ -14,9 +14,9 @@ evaluate:String tokens:List[Token] _ =
 
 tokens:List[Token] chars:List[String] _ =
     chars List.match Empty \c rest ->
-        ifElse (c == " ") (rest tokens)
-            (ifElse (c isDigit) (number chars)
-                (Node (Symbol c) (rest tokens)))
+        | c == " " -> rest tokens
+        | c isDigit -> number chars
+        | else -> Node (Symbol c) (rest tokens)
     number:List[Token] digits:List[String] =
         Node (Number (digits takeWhile isDigit joinedWith "" |> strToInt)) (digits dropWhile isDigit tokens)
 
@@ -26,26 +26,27 @@ isDigit:Boolean c:String _ = "0123456789" characters contains c
 expression:Parsed tokens:List[Token] _ = tokens term moreTerms
 
 moreTerms:Parsed left:Parsed _ =
-    ifElse (left nextIs "+") (left combine (+) term moreTerms)
-        (ifElse (left nextIs "-") (left combine (-) term moreTerms)
-            left)
+    | left nextIs "+" -> left combine (+) term moreTerms
+    | left nextIs "-" -> left combine (-) term moreTerms
+    | else -> left
 
 # term = factor (("*" | "/") factor)*
 term:Parsed tokens:List[Token] _ = tokens factor moreFactors
 
 moreFactors:Parsed left:Parsed _ =
-    ifElse (left nextIs "*") (left combine (*) factor moreFactors)
-        (ifElse (left nextIs "/") (left combine (/) factor moreFactors)
-            left)
+    | left nextIs "*" -> left combine (*) factor moreFactors
+    | left nextIs "/" -> left combine (/) factor moreFactors
+    | else -> left
 
 # factor = number | "(" expression ")" | "-" factor
 factor:Parsed tokens:List[Token] _ =
     tokens List.match failed \token rest ->
         token Token.match (\n -> Parsed n rest) \s ->
-            ifElse (s == "(") (rest expression skip ")")
-                (ifElse (s == "-") (rest factor negated)
-                    failed)
-    failed:Parsed = Parsed 0 [Symbol "?"]
+            | s == "(" -> rest expression skip ")"
+            | s == "-" -> rest factor negated
+            | else -> failed
+
+failed:Parsed = Parsed 0 [Symbol "?"]
 
 negated:Parsed p:Parsed _ = Parsed (0 - p Parsed.value) (p Parsed.rest)
 
@@ -55,9 +56,12 @@ nextIs:Boolean p:Parsed _ s:String =
 
 # Skips the next token, which should be the symbol `s`.
 skip:Parsed p:Parsed _ s:String =
-    ifElse (p nextIs s) (Parsed (p Parsed.value) (p Parsed.rest drop 1)) (Parsed 0 [Symbol "?"])
+    | p nextIs s -> Parsed (p Parsed.value) (p Parsed.rest drop 1)
+    | else -> failed
 
-# Skips the operator after `left`, parses the right operand with `parse`, and combines both with `op`.
-combine:Parsed left:Parsed _ op:(Integer _ Integer -> Integer) parse:(List[Token] -> Parsed) =
-    Parsed (left Parsed.value op (right Parsed.value)) (right Parsed.rest)
+# Skips the operator after `left`, parses the right operand with `parse`, and combines both with `<>`.
+# (`<>` is named like an operator, so `right Parsed.value` needs no parentheses.)
+combine:Parsed left:Parsed _ <>:(Integer _ Integer -> Integer) parse:(List[Token] -> Parsed) =
+    | left nextIs "/" && right Parsed.value == 0 -> failed  # a division by zero
+    | else -> Parsed (left Parsed.value <> right Parsed.value) (right Parsed.rest)
     right:Parsed = left Parsed.rest drop 1 |> parse

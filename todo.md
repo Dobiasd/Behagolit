@@ -32,7 +32,6 @@
   Sowas? https://www.stephendiehl.com/posts/exotic03.html
 - kein ADL: https://en.m.wikipedia.org/wiki/Argument-dependent_name_lookup#Criticism
 - Does it make sense to let function parameter names be part of the function type?
-- nur switch case, kein if else?
 - typestates
   supporten? https://www.reddit.com/r/ProgrammingLanguages/comments/18x5g2v/what_do_you_guys_think_about_typestates/
 - monadic function application als library function
