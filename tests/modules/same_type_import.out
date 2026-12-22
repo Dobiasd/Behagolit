@@ -1,0 +1,1 @@
+error: line 2: The type `Kind` is defined in both tests/modules/shapes/kinds.bhg and tests/modules/other_kind.bhg.

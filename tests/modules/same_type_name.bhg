@@ -1,0 +1,7 @@
+# geometry.bhg imports shapes/kinds.bhg, which defines `Kind`. A program can't name that type, but it can't define
+# another type with the name either: values of both could meet, and they couldn't be told apart.
+import geometry
+
+Kind := A | B
+
+main:None ! Output = printLine (| kindOf 3 is A -> "A" | else -> "not A")

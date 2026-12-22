@@ -1,0 +1,3 @@
+Kind := Other
+
+other:Kind = Other

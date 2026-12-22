@@ -17,7 +17,7 @@ from .errors import BehagolitError
 from .evaluating import Constant, Environment, with_definitions, evaluate
 from .lexing import lex
 from .parsing import Scope, parse, parse_expression, shape_of
-from .syntax import Definition, Expression, TypeDefinitions, Shape, describe, effects_to_str
+from .syntax import Definition, Expression, TypeDefinition, TypeDefinitions, Shape, describe, effects_to_str
 from .values import Value
 
 PRELUDE_PATH = Path(__file__).parent / "prelude.bhg"
@@ -38,6 +38,9 @@ class Program:
     own_entries: Dict[str, Entry] = field(default_factory=dict)
     # Its own types (`types` also has the ones of the prelude and of the modules it imports).
     own_types: TypeDefinitions = field(default_factory=dict)
+    # The types of the modules it imports, also indirectly, with the files that define them. Each type name is defined
+    # once among them, so a name always means the same type.
+    module_types: Dict[str, Tuple[TypeDefinition, str]] = field(default_factory=dict)
 
 
 @lru_cache(maxsize=1)
@@ -87,7 +90,7 @@ def prelude_types() -> TypeDefinitions:
     return prelude().types
 
 
-IMPORT = re.compile(r"import[ \t]+([a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*)[ \t]*(#.*)?$")
+IMPORT = re.compile(r"import[ \t]+([a-z][A-Za-z0-9_]*(?:\.[a-z][A-Za-z0-9_]*)*)[ \t]*(#.*)?$")
 
 
 def imports_of(source: str) -> Tuple[str, List[Tuple[str, int]]]:
@@ -146,24 +149,32 @@ def load_with_imports(source: str, directory: Path, modules: Modules) -> Program
     entries_: Dict[str, Entry] = {}
     types: TypeDefinitions = dict(base.types)
     origin: Dict[str, str] = {}
+    module_types: Dict[str, Tuple[TypeDefinition, str]] = {}
     for (label, module), (_, line) in zip(imported, names):
+        reached = dict(module.module_types)
+        reached.update((name, (td, label)) for name, td in module.own_types.items())
+        for name, (td, file) in reached.items():
+            if name in module_types and module_types[name][0] is not td:
+                raise BehagolitError(f"The type `{name}` is defined in both {module_types[name][1]} and {file}.", line)
+            module_types[name] = (td, file)
         for name, definition in module.definitions.items():
             if name in origin and origin[name] != label:
                 raise BehagolitError(f"`{name}` is defined in both {origin[name]} and {label}.", line)
             origin[name] = label
             shapes[name] = definition.shape
             entries_[name] = module.own_entries[name]
-        for name, td in module.own_types.items():
-            if name in types and types[name] is not td:
-                raise BehagolitError(f"The type `{name}` is defined in two modules.", line)
-            types[name] = td
+        types.update(module.own_types)
     scope = Scope(shapes, base.scope) if shapes else base.scope
     type_env = TypeEnvironment(entries_, base.type_env) if entries_ else base.type_env
     program = load(source, scope, type_env, types, base.definitions)
     for name, definition in program.definitions.items():
         if name in origin:
             raise BehagolitError(f"`{name}` is already defined in {origin[name]}.", definition.line)
+    for name, td in program.own_types.items():
+        if name in module_types:
+            raise BehagolitError(f"The type `{name}` is already defined in {module_types[name][1]}.", td.line)
     program.imports = imported
+    program.module_types = module_types
     return program
 
 

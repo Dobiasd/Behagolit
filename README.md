@@ -190,7 +190,8 @@ the importing file) available; `import shapes.circle` is the file `shapes/circle
 can import other modules, but their names are not passed on: a program sees only the definitions and types of the
 modules it imports itself (it can still use values of other types that it gets from them). To keep a
 helper private, make it a sub-definition. A name can't come from two places (two modules, or a module and the program),
-and modules can't import each other in a cycle. Errors in a module name its file. See the [Scheme
+and a type name is defined only once among a program and all the modules it imports, also indirectly (otherwise values
+of two types could meet that can't be told apart). Modules can't import each other in a cycle. Errors in a module name its file. See the [Scheme
 interpreter](examples/scheme), which is split into modules.
 
 ## Examples
