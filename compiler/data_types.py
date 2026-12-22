@@ -19,11 +19,11 @@ def fresh_name(preferred: List[str], taken: List[str]) -> str:
 
 def type_definitions(td: TypeDefinition) -> Dict[str, Definition]:
     definitions: Dict[str, Definition] = {}
-    for constructor in td.constructors:
+    for index, constructor in enumerate(td.constructors):
         params = [Parameter(name, t) for name, t in constructor.fields]
 
-        def construct(*values: Value, name: str = constructor.name) -> Value:
-            return Data(name, values)
+        def construct(*values: Value, name: str = constructor.name, index: int = index) -> Value:
+            return Data(name, values, index)
 
         if params:
             definitions[constructor.name] = Definition(constructor.name, params, td.type, frozenset(), None,

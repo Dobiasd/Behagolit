@@ -11,9 +11,11 @@ from .errors import BehagolitError
 
 @dataclass(frozen=True, eq=False)
 class Data:
-    """A value of a user-defined type, e.g. `Node 1 Empty`."""
+    """A value of a user-defined type, e.g. `Node 1 Empty`. `index` is the position of the constructor in the type
+    definition, which orders the values of a type (`Empty < Node 1 Empty`)."""
     constructor: str
     fields: Tuple[Value, ...]
+    index: int = 0
 
 
 class Function(ABC):
@@ -92,6 +94,25 @@ def show(value: Value, nested: bool = False) -> str:
         return value.constructor
     text = " ".join([value.constructor, *(show(field, nested=True) for field in value.fields)])
     return f"({text})" if nested else text
+
+
+def compare(a: Value, b: Value) -> int:
+    """-1, 0 or 1. Values of a type are ordered by their constructors (in the order of the type definition), then by
+    their fields, from the first one. So lists are ordered like words in a dictionary, and `false < true`."""
+    if isinstance(a, Function) or isinstance(b, Function):
+        raise BehagolitError("Functions can't be compared.")
+    if isinstance(a, Data) and isinstance(b, Data):
+        if a.index != b.index:
+            return -1 if a.index < b.index else 1
+        for x, y in zip(a.fields, b.fields):
+            result = compare(x, y)
+            if result != 0:
+                return result
+        return 0
+    if a is None or b is None:
+        return 0
+    assert type(a) is type(b), (a, b)
+    return -1 if a < b else 1 if a > b else 0  # type: ignore[operator]
 
 
 def equal(a: Value, b: Value) -> bool:

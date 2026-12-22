@@ -72,7 +72,25 @@ at:a xs:List[a] _ i:Integer = xs drop i List.match (fail ("`at`: There is no ele
 replaceAt:List[a] xs:List[a] _ i:Integer x:a = xs take i append (Node x (xs drop (i + 1)))
 
 # `xs` sorted by `key`, from the smallest key to the largest. Elements with the same key keep their order.
-sortBy:List[a] ! e xs:List[a] _ key:(a -> Integer ! e) = xs fold (\sorted x -> sorted insertBy key x) Empty
-    insertBy:List[a] ! e sorted:List[a] _ k:(a -> Integer ! e) x:a = sorted List.match (Node x Empty) \y rest ->
-        | k x < k y -> Node x sorted
-        | else -> Node y (rest insertBy k x)
+# (`<` compares values of any type: numbers and strings as usual, lists like words in a dictionary, and the values of
+# other types by their constructors, in the order of the type definition, then by their fields.)
+sortBy:List[a] ! e xs:List[a] _ key:(a -> k ! e) = xs fold (\sorted x -> sorted insertBy key x) Empty
+    insertBy:List[a] ! e sorted:List[a] _ f:(a -> k ! e) x:a =
+        | sorted is Node y rest ->
+            | f x < f y -> Node x sorted
+            | else -> Node y (rest insertBy f x)
+        | else -> [x]
+
+sorted:List[a] xs:List[a] _ = xs sortBy id
+
+id:a x:a = x
+
+# The largest element of a list that is not empty.
+maximum:a xs:List[a] _ =
+    | xs is Node x rest -> rest fold (\m y -> | y > m -> y | else -> m) x
+    | else -> fail "`maximum` of an empty list"
+
+# The smallest element of a list that is not empty.
+minimum:a xs:List[a] _ =
+    | xs is Node x rest -> rest fold (\m y -> | y < m -> y | else -> m) x
+    | else -> fail "`minimum` of an empty list"

@@ -7,7 +7,7 @@ from typing import Callable, Dict, FrozenSet, List, TextIO
 from .errors import BehagolitError
 from .syntax import Definition, Parameter, Type, TypeName, TypeVariable, Shape, INTEGER, STRING, BOOLEAN, NONE, \
     VALUE
-from .values import Data, Value, Thunk, equal, show
+from .values import Data, Value, Thunk, compare, equal, show
 
 INPUT = frozenset({"Input"})
 OUTPUT = frozenset({"Output"})
@@ -58,9 +58,9 @@ def read_lines() -> Value:
 
 def to_list(items: List[Value]) -> Value:
     """A Python list as a `List` from the prelude."""
-    result: Value = Data("Empty", ())
+    result: Value = Data("Empty", (), 0)
     for item in reversed(items):
-        result = Data("Node", (item, result))
+        result = Data("Node", (item, result), 1)
     return result
 
 
@@ -81,7 +81,7 @@ def fail(message: Value) -> Value:
     raise BehagolitError(as_str(message))
 
 
-def int_op(op: Callable[[int, int], int | bool]) -> Callable[[Value, Value], Value]:
+def int_op(op: Callable[[int, int], int]) -> Callable[[Value, Value], Value]:
     def impl(a: Value, b: Value) -> Value:
         try:
             return op(as_int(a), as_int(b))
@@ -89,6 +89,10 @@ def int_op(op: Callable[[int, int], int | bool]) -> Callable[[Value, Value], Val
             raise BehagolitError("Division by zero.") from e
 
     return impl
+
+
+def comparison(test: Callable[[int], bool]) -> Callable[[Value, Value], Value]:
+    return lambda a, b: test(compare(a, b))
 
 
 def if_else(condition: Thunk, then_value: Thunk, else_value: Thunk) -> Value:
@@ -115,21 +119,23 @@ def constant(name: str, t: Type, impl: Callable[[], Value], effects: FrozenSet[s
 
 
 def built_ins() -> Dict[str, Definition]:
-    int_ops: Dict[str, Callable[[int, int], int | bool]] = {
+    int_ops: Dict[str, Callable[[int, int], int]] = {
         "plus": lambda a, b: a + b,
         "minus": lambda a, b: a - b,
         "multiply": lambda a, b: a * b,
         "divide": lambda a, b: a // b,
         "modulo": lambda a, b: a % b,
-        "less": lambda a, b: a < b,
-        "greater": lambda a, b: a > b,
-        "lessOrEqual": lambda a, b: a <= b,
-        "greaterOrEqual": lambda a, b: a >= b,
     }
-    comparisons = {"less", "greater", "lessOrEqual", "greaterOrEqual"}
+    # Comparisons work for values of any type (but both of the same type), see `compare`.
+    comparisons: Dict[str, Callable[[int], bool]] = {
+        "less": lambda c: c < 0,
+        "greater": lambda c: c > 0,
+        "lessOrEqual": lambda c: c <= 0,
+        "greaterOrEqual": lambda c: c >= 0,
+    }
     # Operators are infix (one parameter from the left, one from the right).
-    symbols = {"+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo", "<": "less", ">": "greater",
-               "<=": "lessOrEqual", ">=": "greaterOrEqual"}
+    symbols = {"+": "plus", "-": "minus", "*": "multiply", "/": "divide", "%": "modulo"}
+    comparison_symbols = {"<": "less", ">": "greater", "<=": "lessOrEqual", ">=": "greaterOrEqual"}
     definitions = [
         function("printLine", [STRING], NONE, print_line, effects=OUTPUT),
         constant("readLine", STRING, read_line, INPUT),
@@ -156,9 +162,11 @@ def built_ins() -> Dict[str, Definition]:
         function("ifElse", [BOOLEAN, A, A], A, if_else, lazy=True),
     ]
     for name, op in int_ops.items():
-        result = BOOLEAN if name in comparisons else INTEGER
-        definitions.append(function(name, [INTEGER, INTEGER], result, int_op(op)))
+        definitions.append(function(name, [INTEGER, INTEGER], INTEGER, int_op(op)))
     for symbol, name in symbols.items():
-        result = BOOLEAN if name in comparisons else INTEGER
-        definitions.append(function(symbol, [INTEGER, INTEGER], result, int_op(int_ops[name]), infix=True))
+        definitions.append(function(symbol, [INTEGER, INTEGER], INTEGER, int_op(int_ops[name]), infix=True))
+    for name, test in comparisons.items():
+        definitions.append(function(name, [A, A], BOOLEAN, comparison(test)))
+    for symbol, name in comparison_symbols.items():
+        definitions.append(function(symbol, [A, A], BOOLEAN, comparison(comparisons[name]), infix=True))
     return {d.name: d for d in definitions}

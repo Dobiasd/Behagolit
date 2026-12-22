@@ -5,7 +5,8 @@ Things that fit the language as it is now.
 - xor
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - type aliases?
-- traits/interfaces
+- traits/interfaces? (Not yet: `==`, `<` and `show` work for every type, which covered what the example programs
+  needed. Behavior that differs per type is passed in as a function, or a struct of functions.)
 - tailrec annotation that fails compilation of the function is not tail recursive?
 - enums / sum type classes should have a fromString function, like a factory stuff
 - explain no member functions, just structs and free functions

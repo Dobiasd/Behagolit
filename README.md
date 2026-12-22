@@ -162,7 +162,11 @@ work the same way.
 ## Lists and strings
 
 `[1, 2, 3]` is a list (`Node 1 (Node 2 (Node 3 Empty))`). The [prelude](compiler/prelude.bhg) has the usual list
-functions (`map`, `filter`, `fold`, `take`, `drop`, `takeWhile`, `any`, `all`, `contains`, `at`, `sortBy`, ...).
+functions (`map`, `filter`, `fold`, `take`, `drop`, `takeWhile`, `any`, `all`, `contains`, `at`, `sorted`, `sortBy`,
+`maximum`, ...). `==` and `<` (and `!=`, `>`, `<=`, `>=`) work for values of any type, as long as both sides have the
+same type: numbers and strings as usual, lists like words in a dictionary, and the values of other types by their
+constructors (in the order of the type definition), then by their fields. So there are no interfaces (type classes)
+for equality, ordering or showing a value. Behavior that differs per type is passed in as a function.
 Strings are joined with `++` and taken apart with `characters` (`"ab" characters` is `["a", "b"]`) and `split`
 (`"a b" split " "` is `["a", "b"]`). `show` turns any value into text, as it would be written in a program
 (`[1, 2] show` is `"[1, 2]"`). `fail "message"` stops the program with an error, which shows where in the program it

@@ -1,0 +1,13 @@
+# `<` and the others compare values of any type.
+
+Suit := Clubs | Diamonds | Hearts | Spades
+Card := Card rank:Integer suit:Suit
+
+main:None ! Output =
+    ["pear", "apple", "fig"] sorted show |> printLine
+    [[2, 1], [1, 5, 0], [1, 5], []] sorted show |> printLine
+    [Spades, Clubs, Hearts] sorted show |> printLine
+    [Card 10 Hearts, Card 2 Spades, Card 10 Clubs] maximum show |> printLine
+    ["pear", "apple", "fig"] sortBy (\w -> w characters length) show |> printLine
+    [3, 1, 2] minimum |> intToStr |> printLine
+    false < true |> show |> printLine
