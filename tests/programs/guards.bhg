@@ -37,9 +37,15 @@ main:None ! Input, Output =
     | count > 2 -> printLine "many"
     | else -> printLine "few"
     printLine (intToStr (1 combine (+) 3))
-    # An assertion: a step of type None without effects is allowed, because it can fail.
+    # Assertions: a step of type None without effects is allowed, because it can fail.
     | count < 0 -> fail "negative"
     | else -> none
+    # A `|` at the start of a line after a finished guard starts the next step.
+    | count > 100 -> fail "too many" | else -> none
+    | count == 3 -> fail "three" | else -> none
+    small = (| count < 3 -> true | else -> false)
+    | small -> printLine "small"
+    | else -> printLine "not small"
     x = 1 ; y = x + 1 ; printLine (intToStr (x + y))
     # The value of a step is evaluated once, where the step is.
     line = readLine

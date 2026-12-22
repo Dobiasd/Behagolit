@@ -491,17 +491,22 @@ def parse_body(body: List[List[Token]], scope: Scope, lines: List[str]) -> Expre
     left argument (or with `|>`): then it continues the previous line, which is that argument."""
     section = [False]
     steps: List[Step] = []
-    for index, tokens in enumerate(body):
-        parser = ExpressionParser(tokens, lines)
-        if index > 0 and parser.continues(scope):
-            last = steps.pop()
-            parser = ExpressionParser(tokens, lines, last.expression)
-            new_steps, scope = parser.steps(scope, None, last.expression)
-            new_steps[0] = Step(new_steps[0].expression, last.name, last.position)
-        else:
-            new_steps, scope = parser.steps(scope, section if index == 0 else None)
-        steps += new_steps
-        parser.finish()
+    for tokens in body:
+        while True:
+            parser = ExpressionParser(tokens, lines)
+            if steps and parser.continues(scope):
+                last = steps.pop()
+                parser = ExpressionParser(tokens, lines, last.expression)
+                new_steps, scope = parser.steps(scope, None, last.expression)
+                new_steps[0] = Step(new_steps[0].expression, last.name, last.position)
+            else:
+                new_steps, scope = parser.steps(scope, None if steps else section)
+            steps += new_steps
+            if not (parser.at(VerticalBar) and tokens[parser.pos].line != tokens[parser.pos - 1].line):
+                parser.finish()
+                break
+            # A line that starts with `|` after a finished step (e.g., a whole guard) starts a new step.
+            tokens = tokens[parser.pos:]
     result = fold_steps(steps)
     first = body[0][0]
     return wrap_section(result, section[0], (first.line, first.column), result.source)
@@ -558,8 +563,9 @@ class Parser(TokenReader):
                     raise self.error("A line of a body can't be indented further.")
                 elif continues_first_line:
                     body[0] += self.line_tokens() + self.continuation()
-                elif self.at(VerticalBar) and body and any(isinstance(t, VerticalBar) for t in body[-1]):
-                    # The next case of a guard on the line before.
+                elif self.at(VerticalBar) and body:
+                    # Maybe the next case of a guard on the lines before. If that one is finished, it's a new step
+                    # (see `parse_body`).
                     body[-1] += self.line_tokens() + self.continuation()
                 else:
                     body.append(self.line_tokens() + self.continuation())

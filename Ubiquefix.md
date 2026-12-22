@@ -137,9 +137,10 @@ An expression is read from left to right:
    the end of the line, including any `;`. So `numbers map \x -> x * 2` works without parentheses, but
    `numbers map (\x -> x * 2) sum` needs them.
 8. **Lines**: a body can start on the line after the `=` and go on over several indented lines (before the
-   sub-definitions). Each line is a step, like after a `;`, unless it starts with a name that is missing its left argument, or with `|>`: then it continues the previous
-   line, whose whole expression is that argument. A line ends a lambda. A line that starts with `|` continues the
-   line before it if that one has a guard (rule 10), too.
+   sub-definitions). Each line is a step, like after a `;`, unless it starts with a name that is missing its left
+   argument, or with `|>`: then it continues the previous line, whose whole expression is that argument. A line ends
+   a lambda. A line that starts with `|` is the next case of a guard (rule 10) on the lines before, if that guard is
+   not finished yet. Otherwise, it starts a new step.
 9. **Indentation**: a line indented under another one continues it, as if both were one line. A body that starts on
    the line of the `=` counts as indented less than the block under it, so the lines under it (before the
    sub-definitions) continue it, and are not steps. This is how a long expression, like a list, goes over several
@@ -279,11 +280,9 @@ have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 
 - A line that starts with a name that is missing its left argument continues the previous line, the same way as a
   section takes the value on its left. So a long pipeline can have one step per line, without a pipe operator.
   A step whose value is not used must have effects; otherwise, it's an error, so a line that was meant to continue
-  the previous one, but doesn't, is not silently ignored. (A consequence: an assertion like
-  `ifElse bad (fail "...") none` can't be a step of its own, because `fail` is pure. It has to wrap the rest instead:
-  `ifElse bad (fail "...") (...)`.)
-  Exception: a step of type `None` is allowed without effects, because it can only fail, like the assertion
-  `| bad -> fail "..." | else -> none`. A line meant to continue the one before is very unlikely to be of type `None`.
+  the previous one, but doesn't, is not silently ignored. The exception is a step of type `None`: it's allowed
+  without effects, because it can still fail, like the assertion `| bad -> fail "..." | else -> none`. A line meant
+  to continue the one before is very unlikely to be of type `None`.
 - Guards are syntax, not a function: their cases are evaluated only when needed, the errors name the guard and its
   cases, and a `|` (which is reserved) ends a case, so they nest. `ifElse` stays, for short cases on one line.
 - Named steps (`name = value`) are the way to evaluate something once and use it several times. A sub-definition
@@ -319,7 +318,7 @@ What was missing, and was added:
 - Accessors became postfix (`p Point.x`), so they read in the same direction as the rest:
   `left Parsed.value - right Parsed.value`.
 
-What is still awkward:
+What was still awkward then:
 
 - You have to know the shape of each name to read or write a line. The typical mistakes were `c isWord` for a
   prefix `isWord`, and `show [1, 2] takeWhile (< 3)`, where the prefix `show` takes only `[1, 2]`. The error messages
@@ -331,7 +330,7 @@ What is still awkward:
 - A sub-definition with effects runs again on each use, so `move:String ! Input = readLine` can't be used to name
   an input. The way out is a helper function: `readLine |> move`.
 
-What changed after that:
+What changed after that (so only the first of these points, and the atoms after named infix functions, remain):
 
 - Guards (rule 10) replaced the nested `ifElse`s.
 - Named steps (rule 11) replaced helpers like `readLine |> move`: `cell = readLine`.
