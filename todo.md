@@ -1,19 +1,45 @@
 # todo
 
+Things that fit the language as it is now.
+
 - xor
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - type aliases?
 - traits/interfaces
-- enforce elm architecture?
-- stack based programming vergleichen (joy und cat)
-- concatenative programming vergleichen: https://github.com/factor/factor/
 - tailrec annotation that fails compilation of the function is not tail recursive?
 - enums / sum type classes should have a fromString function, like a factory stuff
 - explain no member functions, just structs and free functions
 - support modules for encapsulation
-- math number types as types, natural, whole, real, rational, irrational
 - syntax highlighting bauen
 - online playground bauen
+- integer literals mit separator schreiben können: 1_234_562
+- applications to implement for testing the language
+    - hackerrank stuff
+    - tic tac toe (terminal+keyboard done, see examples/tic_tac_toe.bhg; ui+mouse open)
+    - tetris
+    - task-list ui
+    - text editor
+    - drawing application
+    - database
+    - calculator (done, see examples/calculator.bhg)
+    - scheme interpreter
+    - webserver
+    - ml library
+    - chat client
+    - spark-pandas-like thing
+- Look into these
+    - get inspiration from flix https://flix.dev/principles/
+    - http://colinm.org/language_checklist.html
+    - https://www.mcmillen.dev/language_checklist.html
+    - https://gist.github.com/boppreh/3b88231b7af15af54d292963f3d79b02
+- look into this: https://www.craftinginterpreters.com/contents.html
+
+## Someday
+
+Ideas for a much bigger language (performance, memory, more number types, compile targets).
+
+- enforce elm architecture?
+- math number types as types, natural, whole, real, rational, irrational
 - mark functions as pure/state_depending/idempotent_state_changing/non_idempotent_state_changing etc., perhaps
   automatically -> thread safety becomes type safety
 - support extensible records (structural typing for structs)?
@@ -26,9 +52,6 @@
 - "bei compiler-errors den ganzen zweig vom AST als errorhaft markieren. Weitere Errors nur außerhalb davon anzeigen."
   geht das?
 - using-statement wie in c#, zumindest wenns mit GC sein soll. geht das?
-- Seiteneffekte in Funktionen müssen markiert sein. (Pascal hatte ja schon function vs procedure.) Globales lesen aber
-  anders als globales setzen und beides? Kann compiler das selbst erkennen?
-  Sowas? https://www.stephendiehl.com/posts/exotic03.html
 - kein ADL: https://en.m.wikipedia.org/wiki/Argument-dependent_name_lookup#Criticism
 - Does it make sense to let function parameter names be part of the function type?
 - typestates
@@ -38,7 +61,6 @@
   geht functional with deterministic destruction?
 - execute stuff at end of scope like RAII or defer in Go? https://blog.golang.org/defer-panic-and-recover
 - integer types mit fester bit-zahl, aber ein arch-abhängiger (fastest on machine)
-- integer literals mit separator schreiben können: 1_234_562
 - floats und double wie in IEEE-754, float32, float64
 - easily create new types to avoid boolean
   blindness: https://github.com/quchen/articles/blob/master/algebraic-blindness.md https://softwareengineering.stackexchange.com/a/147983/104636
@@ -54,93 +76,10 @@
   100; y: Hour = 2; x/y => 50 Miles/Hour"
 - type month = range 1 .. 12, und dann darf man nicht next_month = month + 1 sagen, sondern muss eine plus-funktion
   benutzen, die garantiert in der range bleibt.
-- applications to implement for testing the language
-    - hackerrank stuff
-    - tic tac toe (terminal+keyboard and ui+mouse)
-    - tetris
-    - task-list ui
-    - text editor
-    - drawing application
-    - database
-    - calculator
-    - scheme interpreter
-    - webserver
-    - ml library
-    - chat client
-    - spark-pandas-like thing
 - Parametersatz jeder function automatisch als struct type anbieten? Auch invocation damit erlauben
-- Look into these
-    - get inspiration from flix https://flix.dev/principles/
-    - http://colinm.org/language_checklist.html
-    - https://www.mcmillen.dev/language_checklist.html
-    - https://gist.github.com/boppreh/3b88231b7af15af54d292963f3d79b02
 - compiler bauen
     - https://mlir.llvm.org/docs/Tutorials/Toy/
     - https://llvm.org/docs/tutorial/MyFirstLanguageFrontend/index.html
     - https://www.dabeaz.com/ply/ply.html
     - https://rainingcomputers.blog/dist/the_path_to_implementing_a_programming_language.md
     - https://en.wikipedia.org/wiki/Bootstrapping_(compilers)
-- look into this: https://www.craftinginterpreters.com/contents.html
-
-### sum of squares (text file, lines)
-
-```
-input: str
-split_lines: str -> List[str]
-map: List[a] -> (a -> b) -> List[b]
-strToInt: str -> int
-square: int -> int
-sum: List[int] -> int
-input split_lines map strToInt map square sum # does the job
--> splitted_lines map strToInt map square sum
--> ints map square sum
--> squared_ints sum
--> result
-same as:
-split_lines input strToInt map square map sum
-input split_lines strToIntAll squareAll sum
-with
-    squareAll = map square
-    strToIntAll = map strToInt
-```
-
-a plain value is similar to a function (disregarding side effects) taking 0 parameters
-
-```
-import io.readLine
-import string.strToInt
-import string.toString
-
-
-struct foo =
-    a : Uint64
-    b : String
-
-
-add : Uint64 Uint64 -> Uint64
-add a b = a b +
-
-String := List<Character>
-
-split : Character String -> List<String>
-
-map : (X -> Y) List<X> -> List<Y>
-map f xs = ...
-
-square : Uint64 -> Uint64
-square x = x x *
-
-work : String -> String
-work text = text splitLines strsToInts squareInts sum toString
-
-    splitLines lines = newLine split
-        newLine = "\n"
-
-    strsToInts strs = strToInt strs map
-
-    squareInts ints = square ints map
-
-
-main : void -> void [IOIn, IOOut]
-main = readLine work printLn
-```
