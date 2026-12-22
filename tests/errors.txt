@@ -17,6 +17,21 @@ x:Integer = * 2 + 1
 main:None ! Output = printLine (intToStr (2 * 3))
 --> error: line 1, column 43, in `main`: `intToStr` takes 1 argument, but gets 2 in `intToStr (2 * 3)`. (`intToStr` takes its argument from its left. Write `(2 * 3) intToStr`.)
 
+### a line that starts with a postfix function written in front of its argument
+main:None ! Output =
+    printLine "a"
+    n = 5
+    intToStr n |> printLine
+--> error: line 4, column 5, in `main`: `intToStr` takes its argument from its left, so a line that starts with it continues the line before it. To apply it to what follows, write `n intToStr`.
+
+### the same in a block
+main:None ! Output =
+    | true ->
+        printLine "a"
+        intToStr (2 * 3) |> printLine
+    | else -> none
+--> error: line 4, column 9, in `main`: `intToStr` takes its argument from its left, so a line that starts with it continues the line before it. To apply it to what follows, write its argument in front of it, like `x intToStr`.
+
 ### an undeclared effect
 main:None = printLine "Hello"
 --> error: line 1, in `main`: `main` has the effect Output, but does not declare it. Write `! Output` after its type.

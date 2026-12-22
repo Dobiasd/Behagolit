@@ -138,7 +138,8 @@ An expression is read from left to right:
    `numbers map (\x -> x * 2) sum` needs them.
 8. **Lines**: a body can start on the line after the `=` and go on over several indented lines (before the
    sub-definitions). Each line is a step, like after a `;`, unless it starts with a name that is missing its left
-   argument, or with `|>`: then it continues the previous line, whose whole expression is that argument. A line ends
+   argument, or with `|>`: then it continues the previous line, whose whole expression is that argument. (A line like
+   `intToStr n`, with a postfix name written in front of its argument, is an error that says so.) A line ends
    a lambda. A line that starts with `|` is the next case of a guard (rule 10) on the lines before, if that guard is
    not finished yet. Otherwise, it starts a new step.
 9. **Indentation**: a line indented under another one continues it, as if both were one line. A body that starts on

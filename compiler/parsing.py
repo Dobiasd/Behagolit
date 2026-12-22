@@ -264,7 +264,18 @@ class ExpressionParser(TokenReader):
         if not isinstance(token, Name) or isinstance(self.peek(1), Assignment):
             return False
         shape = scope.lookup(token.value)
-        return shape is not None and shape.left == 1
+        if shape is None or shape.left != 1:
+            return False
+        after = self.peek(1)
+        if shape.right == 0 and starts_atom(after, scope):
+            # Like `intToStr n`: written in front of its argument, as if it were prefix.
+            assert after is not None
+            argument = after.value if isinstance(after, Name) else None
+            hint = f"write `{argument} {token.value}`" if argument is not None else \
+                f"write its argument in front of it, like `x {token.value}`"
+            raise self.error(f"`{token.value}` takes its argument from its left, so a line that starts with it "
+                             f"continues the line before it. To apply it to what follows, {hint}.", token)
+        return True
 
     def expression(self, min_level: int, scope: Scope, section: Optional[List[bool]],
                    left: Optional[Expression] = None) -> Expression:
@@ -802,6 +813,16 @@ class Parser(TokenReader):
                 headers.append(self.header())
             self.skip_line_ends()
         return headers, types
+
+
+def starts_atom(token: Optional[Token], scope: Scope) -> bool:
+    """Whether the token starts a value that can't take a left argument (a literal, a list, parentheses, or a name
+    without a left parameter)."""
+    if isinstance(token, Name):
+        shape = scope.lookup(token.value)
+        return not is_operator(token.value) and (shape is None or shape.left == 0)
+    return isinstance(token, (IntegerConstant, StringConstant, BoolConstant, NoneConstant, LeftParenthesis,
+                              LeftBracket))
 
 
 def describe_token(token: Token) -> str:
