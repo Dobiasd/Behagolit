@@ -7,7 +7,7 @@ from typing import Callable, Dict, FrozenSet, List, TextIO
 from .errors import BehagolitError
 from .syntax import Definition, Parameter, Type, TypeName, TypeVariable, Shape, INTEGER, STRING, BOOLEAN, NONE, \
     VALUE
-from .values import Data, Value, Thunk, equal
+from .values import Data, Value, Thunk, equal, show
 
 INPUT = frozenset({"Input"})
 OUTPUT = frozenset({"Output"})
@@ -136,6 +136,8 @@ def built_ins() -> Dict[str, Definition]:
         constant("readLines", TypeName("List", (STRING,)), read_lines, INPUT),
         function("strToInt", [STRING], INTEGER, str_to_int),
         function("intToStr", [INTEGER], STRING, lambda n: str(as_int(n))),
+        # Any value as it would be written in a program: `[1, 2] show` is "[1, 2]", `"a" show` is "\"a\"".
+        function("show", [A], STRING, show, postfix=True),
         function("characters", [STRING], TypeName("List", (STRING,)), lambda s: to_list(list(as_str(s))),
                  postfix=True),
         # `"a b" split " "` is the list "a", "b". Empty parts are left out.

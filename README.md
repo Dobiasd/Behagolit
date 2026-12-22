@@ -147,7 +147,9 @@ work the same way.
 `[1, 2, 3]` is a list (`Node 1 (Node 2 (Node 3 Empty))`). The [prelude](compiler/prelude.bhg) has the usual list
 functions (`map`, `filter`, `fold`, `take`, `drop`, `takeWhile`, `any`, `all`, `contains`, `at`, `sortBy`, ...).
 Strings are joined with `++` and taken apart with `characters` (`"ab" characters` is `["a", "b"]`) and `split`
-(`"a b" split " "` is `["a", "b"]`). `fail "message"` stops the program with an error.
+(`"a b" split " "` is `["a", "b"]`). `show` turns any value into text, as it would be written in a program
+(`[1, 2] show` is `"[1, 2]"`). `fail "message"` stops the program with an error, which shows where in the program it
+happened.
 
 ## Examples
 
@@ -162,6 +164,24 @@ python3 -m compiler examples/sum_of_squares.bhg
 python3 -m compiler examples/tic_tac_toe.bhg
 python3 -m unittest compiler/test_behagolit.py
 ```
+
+Without a file, `python3 -m compiler` starts an interactive session (`-i file.bhg` starts it with the definitions of
+a file). It shows the value and the type of each expression, and `:p` shows how an expression is parsed:
+
+```
+> 1 upTo 4 map (* 2) sum
+20 : Integer
+> xs = [3, 1, 2]
+xs = [3, 1, 2] : List[Integer]
+> square:Integer x:Integer = x * x
+defined `square`
+> :p xs map square sum
+(sum (map xs square))
+> xs map square
+[9, 1, 4] : List[Integer]
+```
+
+Type `:h` there for more.
 
 The interpreter is a Python prototype: a lexer, a parser that knows the shapes of all names before it reads
 expressions, a type checker, and a strict evaluator. The tests are Behagolit programs and expressions with their

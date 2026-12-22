@@ -68,6 +68,32 @@ def apply(function: Value, args: Sequence[Value]) -> Value:
     return function
 
 
+def show(value: Value, nested: bool = False) -> str:
+    """A value as it would be written in a program, e.g., `[1, 2]`, `"a"`, or `Point 1 2`."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
+        return f'"{escaped}"'
+    if isinstance(value, Function):
+        return "<function>"
+    if value.constructor in ("Node", "Empty"):  # a `List` of the prelude
+        items: List[str] = []
+        while value.constructor == "Node":
+            items.append(show(value.fields[0]))
+            value = value.fields[1]
+            assert isinstance(value, Data)
+        return f"[{', '.join(items)}]"
+    if not value.fields:
+        return value.constructor
+    text = " ".join([value.constructor, *(show(field, nested=True) for field in value.fields)])
+    return f"({text})" if nested else text
+
+
 def equal(a: Value, b: Value) -> bool:
     if isinstance(a, Function) or isinstance(b, Function):
         raise BehagolitError("Functions can't be compared.")

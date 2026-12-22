@@ -1,0 +1,3 @@
+# The definitions an interactive session starts with in `test_session`.
+numbers:List[Integer] = 1 upTo 3
+square:Integer x:Integer = x * x

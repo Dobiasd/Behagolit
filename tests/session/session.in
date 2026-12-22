@@ -1,0 +1,30 @@
+1 + 2 * 3
+:t numbers map
+:p numbers map square sum
+numbers map square sum
+xs = 1 upTo 4
+xs map (* 2)
+Empty
+printLine "hi"
+Point := Point x:Integer y:Integer
+Point 1 2
+f:Integer x:Integer =
+    | x < 0 -> 0
+    | else -> x
+
+f (0 - 5)
+# Definitions replace the ones with the same name.
+square:Integer x:Integer = x * x * x
+numbers map square
+[1, 2] at 5
+foo
+# A definition with an error is not added.
+bad:Integer = "a"
+bad
+"a" show
+:x
+line = readLine
+some input
+line ++ "!"
+:q
+not read anymore

@@ -1,0 +1,22 @@
+7 : Integer
+((Integer -> a) -> List[a])
+(sum (map numbers square))
+14 : Integer
+xs = [1, 2, 3, 4] : List[Integer]
+[2, 4, 6, 8] : List[Integer]
+[] : List[a]
+hi
+defined `Point`
+Point 1 2 : Point
+defined `f`
+0 : Integer
+defined `square`
+[1, 8, 27] : List[Integer]
+error: line 1, column 8: `at`: There is no element at 5.
+error: line 1, column 1: Unknown name `foo`.
+error: line 1, column 15, in `bad`: `bad` should be Integer, but `"a"` is String.
+error: line 1, column 1: Unknown name `bad`.
+"\"a\"" : String
+Unknown command `:x`. Type :h for help.
+line = "some input" : String
+"some input!" : String

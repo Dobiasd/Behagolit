@@ -35,7 +35,8 @@ class Constant:
                 value = self.definition.impl()
             else:
                 assert self.definition.body is not None
-                value = evaluate(self.definition.body, with_definitions(self.definition.where, self.env))
+                env = Environment({}, self.env, self.definition.name)
+                value = evaluate(self.definition.body, with_definitions(self.definition.where, env))
         finally:
             self.evaluating = False
         if not self.definition.effects:
@@ -44,9 +45,15 @@ class Constant:
 
 
 class Environment:
-    def __init__(self, names: Dict[str, Union[Value, Constant]], parent: Optional[Environment] = None) -> None:
+    """The values of the names in scope. For error messages, it also knows the definition whose body is evaluated,
+    and whether that's part of the program (not of the prelude)."""
+
+    def __init__(self, names: Dict[str, Union[Value, Constant]], parent: Optional[Environment] = None,
+                 definition: Optional[str] = None, in_program: Optional[bool] = None) -> None:
         self.names = names
         self.parent = parent
+        self.definition: Optional[str] = definition or (parent.definition if parent else None)
+        self.in_program: bool = in_program if in_program is not None else (parent.in_program if parent else False)
 
     def lookup(self, name: str) -> Value:
         env: Optional[Environment] = self
@@ -59,15 +66,17 @@ class Environment:
 
 
 class Closure(Function):
-    def __init__(self, params: List[str], body: Expression, where: Dict[str, Definition], env: Environment) -> None:
+    def __init__(self, params: List[str], body: Expression, where: Dict[str, Definition], env: Environment,
+                 name: Optional[str] = None) -> None:
         self.params = params
         self.arity = len(params)
         self.body = body
         self.where = where
         self.env = env
+        self.name = name
 
     def call(self, args: PySequence[Value]) -> Value:
-        env = Environment(dict(zip(self.params, args)), self.env)
+        env = Environment(dict(zip(self.params, args)), self.env, self.name)
         return evaluate(self.body, with_definitions(self.where, env))
 
 
@@ -86,21 +95,24 @@ def value_of(definition: Definition, env: Environment) -> Union[Value, Constant]
     if definition.impl is not None:
         return Primitive(definition.name, len(definition.params), definition.impl, definition.lazy)
     assert definition.body is not None
-    return Closure([p.name for p in definition.params], definition.body, definition.where, env)
+    return Closure([p.name for p in definition.params], definition.body, definition.where, env, definition.name)
 
 
 def evaluate(exp: Expression, env: Environment) -> Value:
     if isinstance(exp, Literal):
         return exp.value
     if isinstance(exp, Variable):
-        return env.lookup(exp.name)
+        try:
+            return env.lookup(exp.name)
+        except BehagolitError as e:  # from a constant, like `readLine`
+            locate(e, exp, env)
+            raise
     if isinstance(exp, Call):
-        function = evaluate(exp.function, env)
-        if isinstance(function, Primitive) and function.lazy and len(exp.args) >= function.arity:
-            lazy_args, rest = exp.args[:function.arity], exp.args[function.arity:]
-            result = function.impl(*[(lambda a=a: evaluate(a, env)) for a in lazy_args])
-            return apply(result, [evaluate(a, env) for a in rest])
-        return apply(function, [evaluate(a, env) for a in exp.args])
+        try:
+            return evaluate_call(exp, env)
+        except BehagolitError as e:
+            locate(e, exp.function, env)
+            raise
     if isinstance(exp, Lambda):
         return Closure([p.name for p in exp.params], exp.body, {}, env)
     if isinstance(exp, Sequence):
@@ -114,3 +126,20 @@ def evaluate(exp: Expression, env: Environment) -> Value:
                 return evaluate(value, env)
         return evaluate(exp.otherwise, env)
     raise RuntimeError(f"Unknown expression {exp}.")
+
+
+def locate(error: BehagolitError, exp: Expression, env: Environment) -> None:
+    """The innermost function or constant of the program (not of the prelude) is where an error happened, for the
+    author of the program."""
+    if error.line is None and env.in_program and exp.position is not None:
+        error.line, error.column = exp.position
+        error.definition = env.definition
+
+
+def evaluate_call(exp: Call, env: Environment) -> Value:
+    function = evaluate(exp.function, env)
+    if isinstance(function, Primitive) and function.lazy and len(exp.args) >= function.arity:
+        lazy_args, rest = exp.args[:function.arity], exp.args[function.arity:]
+        result = function.impl(*[(lambda a=a: evaluate(a, env)) for a in lazy_args])
+        return apply(result, [evaluate(a, env) for a in rest])
+    return apply(function, [evaluate(a, env) for a in exp.args])

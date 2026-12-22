@@ -82,7 +82,7 @@ def environment(program: Program) -> Environment:
     # The prelude has its own environment, so a program's definitions do not change what the prelude uses.
     prelude_env = with_definitions(program.prelude_definitions,
                                    with_definitions(built_in_definitions(), Environment({})))
-    return with_definitions(program.definitions, prelude_env)
+    return with_definitions(program.definitions, Environment({}, prelude_env, in_program=True))
 
 
 def with_big_stack(function: Callable[[], R]) -> R:

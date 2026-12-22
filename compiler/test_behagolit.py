@@ -4,6 +4,7 @@
 - `resolution.txt`: how expressions are parsed (`expression  =>  fully parenthesized form`).
 - `types.txt`: the types of expressions (`expression  =>  Type ! Effects`).
 - `errors.txt`: programs that must fail with the given error.
+- `session/`: an interactive session.
 
 In `resolution.txt` and `types.txt`, the definitions above the `===` line can be used in the expressions.
 `=>  error: message` expects an error.
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Callable, Iterator, List, Tuple
 
 from .errors import BehagolitError
+from .repl import repl
 from .running import describe_in, type_in, run_to_string, run_source, load_program
 
 TESTS = Path(__file__).parent.parent / "tests"
@@ -81,6 +83,13 @@ class TestBehagolit(unittest.TestCase):
                 output = run_to_string(path.read_text(encoding="utf-8"),
                                        stdin.read_text(encoding="utf-8") if stdin.exists() else "")
                 self.assertEqual(expected, output)
+
+    def test_session(self) -> None:
+        """An interactive session, with the input `session/session.in`."""
+        output = io.StringIO()
+        stdin = io.StringIO((TESTS / "session" / "session.in").read_text(encoding="utf-8"))
+        repl(stdin, output, (TESTS / "session" / "session.bhg").read_text(encoding="utf-8"))
+        self.assertEqual((TESTS / "session" / "session.out").read_text(encoding="utf-8"), output.getvalue())
 
     def test_runs_with_real_stdout(self) -> None:
         output = io.StringIO()

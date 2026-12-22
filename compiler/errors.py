@@ -37,6 +37,3 @@ class ParseException(BehagolitError):
 class TypeCheckException(BehagolitError):
     pass
 
-
-class UbiquefixException(TypeCheckException):
-    pass

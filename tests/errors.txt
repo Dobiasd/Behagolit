@@ -181,21 +181,21 @@ x:Integer = 1
 ### a value defined in terms of itself
 x:Integer = x + 1
 main:None ! Output = printLine (intToStr x)
---> error: `x` is defined in terms of itself.
+--> error: line 1, column 13, in `x`: `x` is defined in terms of itself.
 
 ### division by zero
 main:None ! Output = 1 / 0 |> intToStr |> printLine
---> error: Division by zero.
+--> error: line 1, column 24, in `main`: Division by zero.
 
 ### reading after the end of the input
 main:None ! Input, Output = readLine |> printLine ; readLine |> printLine
 <-- one\n
---> error: `readLine`: There is no more input.
+--> error: line 1, column 53, in `main`: `readLine`: There is no more input.
 
 ### not a number
 main:None ! Input, Output = readLine |> strToInt |> intToStr |> printLine
 <-- abc\n
---> error: `strToInt`: "abc" is not an integer.
+--> error: line 1, column 41, in `main`: `strToInt`: "abc" is not an integer.
 
 ### a named function takes the next atom as its argument, even an operator
 main:None ! Output = ifElse (square == square) "yes" "no" |> printLine
@@ -205,15 +205,15 @@ main:None ! Output = ifElse (square == square) "yes" "no" |> printLine
 ### comparing functions
 main:None ! Output = ifElse ((square) == (square)) "yes" "no" |> printLine
     square:Integer x:Integer = x * x
---> error: Functions can't be compared.
+--> error: line 1, column 39, in `main`: Functions can't be compared.
 
 ### an index that is not in the list
 main:None ! Output = [1, 2] at 2 |> intToStr |> printLine
---> error: `at`: There is no element at 2.
+--> error: line 1, column 29, in `main`: `at`: There is no element at 2.
 
 ### fail
 main:None ! Output = fail "Something went wrong." |> printLine
---> error: Something went wrong.
+--> error: line 1, column 22, in `main`: Something went wrong.
 
 ### the lines under a body on the line of the = continue it
 main:None ! Output = printLine "a"
@@ -227,7 +227,7 @@ main:None ! Output = [1] length |> intToStr |> printLine
 
 ### split with an empty separator
 main:None ! Output = "abc" split "" joinedWith "," |> printLine
---> error: `split`: The separator is empty. (`characters` splits a string into its characters.)
+--> error: line 1, column 28, in `main`: `split`: The separator is empty. (`characters` splits a string into its characters.)
 
 ### an assertion: a pure step of type None, which can only fail
 main:None ! Output =
@@ -235,13 +235,13 @@ main:None ! Output =
     | 1 > 2 -> none
     | else -> fail "1 is not greater than 2."
     printLine "after"
---> error: 1 is not greater than 2.
+--> error: line 4, column 15, in `main`: 1 is not greater than 2.
 
 ### a pure step that is a bare `fail`
 main:None ! Output =
     fail "Stop."
     printLine "after"
---> error: Stop.
+--> error: line 2, column 5, in `main`: Stop.
 
 ### a guard without an `else` case
 sign:Integer n:Integer =
@@ -263,3 +263,10 @@ main:Boolean = "a" isWord
 show:String xs:List[Integer] = xs map intToStr joinedWith ","
 main:None ! Output = show [1, 2] takeWhile (< 3) |> printLine
 --> error: line 2, column 22, in `main`: Argument `show [1, 2]` of type String does not fit parameter of type List[?] of `takeWhile`. (`show` takes its arguments as single atoms, so `show [1, 2]` is the left argument of `takeWhile`.)
+
+### a runtime error is shown at the innermost place in the program, not in the prelude
+check:Integer n:Integer =
+    | n < 0 -> [n] at 3
+    | else -> n
+main:None ! Output = check (0 - 1) |> intToStr |> printLine
+--> error: line 2, column 20, in `check`: `at`: There is no element at 3.

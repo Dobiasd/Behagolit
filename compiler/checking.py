@@ -462,4 +462,35 @@ def check_expression(exp: Expression, types: TypeDefinitions, env: Environment) 
     return context.show(t), context.resolve_effects(effects)
 
 
-__all__ = ["check_program", "check_expression", "Environment", "Entry", "entries", "effects_to_str"]
+def infer_expression(exp: Expression, types: TypeDefinitions, env: Environment) -> Tuple[Entry, Effects]:
+    """The type of an expression (generic in what's still unknown, like `a` in `Empty`'s `List[a]`), and the effects
+    of evaluating it. Effect variables that are still open stand for no effects."""
+    context = TypeContext()
+    expression_checker = ExpressionChecker(Checker(types), context)
+    t, effects = expression_checker.infer(exp, env)
+    expression_checker.check_steps()
+    names: Dict[str, str] = {}
+    taken = type_variables(context.zonk(t))
+
+    def rename(name: str) -> str:
+        if name not in names:
+            names[name] = next(n for n in (chr(c) for c in range(ord("a"), ord("z") + 1))
+                               if n not in taken and n not in names.values())
+        return names[name]
+
+    def generalize(t: Type) -> Type:
+        if isinstance(t, TypeVariable) and t.flexible:
+            return TypeVariable(rename(t.name))
+        if isinstance(t, TypeName):
+            return TypeName(t.name, tuple(map(generalize, t.args)))
+        if isinstance(t, FunctionType):
+            return FunctionType(generalize(t.param), generalize(t.result),
+                                frozenset(e for e in t.effects if not is_flexible(e)))
+        return t
+
+    generalized = generalize(context.zonk(t))
+    return Entry(generalized, frozenset(names.values())), context.resolve_effects(effects)
+
+
+__all__ = ["check_program", "check_expression", "infer_expression", "Environment", "Entry", "entries",
+           "effects_to_str"]

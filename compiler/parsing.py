@@ -373,13 +373,15 @@ class ExpressionParser(TokenReader):
             elements.append(self.full_expression(scope))
         end = self.expect(RightBracket, "]")
         source = self.source(start)
-        result: Expression = Variable("Empty", position=(end.line, end.column), source="[]")
+        empty_position = self.position(start) if not elements else (end.line, end.column)
+        result: Expression = Variable("Empty", position=empty_position, source="[]")
         for index in reversed(range(len(elements))):
             element = elements[index]
             rest = ", ".join(e.source for e in elements[index:])
             # The source `[` tells the type checker that it's a list literal, for its error messages.
+            position = self.position(start) if index == 0 else element.position
             result = Call(Variable("Node", position=element.position, source="["), (element, result),
-                          position=element.position, source=source if index == 0 else f"[{rest}]")
+                          position=position, source=source if index == 0 else f"[{rest}]")
         return result
 
     def atoms(self, count: int, scope: Scope) -> List[Expression]:
