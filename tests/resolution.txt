@@ -128,3 +128,11 @@ X = 1 ; X  =>  error: line 1, column 1: Names of steps start with a lowercase le
 
 # A parameter named like an operator is used like one.
 \<>:(Integer _ Integer -> Integer) -> numbers sum <> numbers length * 2  =>  (\<> -> (<> (sum numbers) (* (length numbers) 2)))
+
+# A case of a guard can tell the options of a type apart with `is`, and name the fields.
+| numbers is Node x rest -> x | else -> 0  =>  (| numbers is Node x rest -> x | else -> 0)
+| numbers is Empty -> 0 | else -> 1  =>  (| numbers is Empty -> 0 | else -> 1)
+| numbers map square is Node x rest -> x + 1 | else -> 0  =>  (| (map numbers square) is Node x rest -> (+ x 1) | else -> 0)
+| numbers is Node x rest -> x | else -> x  =>  error: line 1, column 41: Unknown name `x`.
+| numbers is node -> 1 | else -> 0  =>  error: line 1, column 14: Expected the name of a constructor after `is`, like `| xs is Node x rest -> ...`.
+| numbers is Node x x -> 1 | else -> 0  =>  error: line 1, column 21: `x` is used twice in the pattern.

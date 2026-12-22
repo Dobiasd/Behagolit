@@ -274,3 +274,12 @@ main:None ! Output = check (0 - 1) |> intToStr |> printLine
 ### an unknown escape sequence in a string
 main:None ! Output = printLine "a\qb"
 --> error: line 1, column 32: Unknown escape sequence `\q` in a string. Known ones: `\n`, `\t`, `\\`, `\"`.
+
+### a step of a block whose value is not used
+f:Integer x:Integer =
+    | x > 1 ->
+        x + 1
+        x
+    | else -> 0
+main:None ! Output = printLine (intToStr (f 2))
+--> error: line 3, column 9, in `f`: The value of `x + 1` is not used, and it has no effects.

@@ -6,7 +6,7 @@ and indenting by 4 spaces opens a scope (`ScopeOpen`), dedenting closes it (`Sco
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .errors import ParseException
 
@@ -103,6 +103,11 @@ class Else(Token):
 
 
 @dataclass(frozen=True)
+class Is(Token):
+    """`is`, in a case of a guard that tells the options of a type apart: `| xs is Node x rest -> x`."""
+
+
+@dataclass(frozen=True)
 class Bang(Token):
     """`!`, followed by the effects of a function, e.g. `(String -> None ! Output)`."""
 
@@ -120,6 +125,14 @@ class LineEnd(Token):
 @dataclass(frozen=True)
 class Sequence(Token):
     """`;`: `a ; b` evaluates `a`, then `b`."""
+
+
+@dataclass(frozen=True)
+class LineStep(Sequence):
+    """The end of a line in a block after `->`, which separates its steps like `;` (made by the parser).
+    `block` is the position of that `->`. For everything else in the block (like a lambda on one of its lines), it's
+    the end of the line, which ends a lambda or the `else` case of a guard."""
+    block: Tuple[int, int] = (0, 0)
 
 
 @dataclass(frozen=True)
@@ -167,6 +180,7 @@ WORDS: Dict[str, Callable[..., Token]] = {
     "false": lambda **pos: BoolConstant(False, **pos),
     "none": NoneConstant,
     "else": Else,
+    "is": Is,
     "_": Hole,
 }
 

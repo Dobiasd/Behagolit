@@ -74,10 +74,10 @@ class TestBehagolit(unittest.TestCase):
                 self.assertEqual(expected, result_or_error(lambda: run_to_string(program, stdin)))
 
     def test_programs(self) -> None:
-        paths = sorted((TESTS / "programs").glob("*.bhg")) + sorted(EXAMPLES.glob("*.bhg"))
+        paths = sorted((TESTS / "programs").glob("*.bhg")) + sorted(EXAMPLES.rglob("*.bhg"))
         self.assertGreater(len(paths), 0)
         for path in paths:
-            with self.subTest(path.name):
+            with self.subTest(str(path.relative_to(path.parent.parent))):
                 stdin = path.with_suffix(".in")
                 expected = path.with_suffix(".out").read_text(encoding="utf-8")
                 output = run_to_string(path.read_text(encoding="utf-8"),

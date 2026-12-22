@@ -199,6 +199,15 @@ class Guard(Expression):
     otherwise: Expression
 
 
+@dataclass(frozen=True)
+class Pattern(Expression):
+    """`subject is Constructor name1 name2`, as the condition of a case of a guard: true if `subject` was made with
+    `Constructor`. The value of the case can use its fields by the names (if they are given)."""
+    subject: Expression
+    constructor: str
+    names: Tuple[str, ...]
+
+
 SECTION_PARAMETER = "#"
 
 
@@ -220,6 +229,8 @@ def describe(exp: Expression) -> str:
         return f"({describe(exp.first)} ; {describe(exp.second)})"
     if isinstance(exp, Let):
         return f"({exp.name} = {describe(exp.value)} ; {describe(exp.body)})"
+    if isinstance(exp, Pattern):
+        return " ".join([describe(exp.subject), "is", exp.constructor, *exp.names])
     if isinstance(exp, Guard):
         cases = " ".join(f"| {describe(c)} -> {describe(v)}" for c, v in exp.cases)
         return f"({cases} | else -> {describe(exp.otherwise)})"

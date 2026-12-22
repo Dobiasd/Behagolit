@@ -1,0 +1,13 @@
+# HackerRank "Time Conversion": converts a 12-hour time like `07:05:45PM` to 24 hours (`19:05:45`).
+
+main:None ! Input, Output = readLine converted |> printLine
+
+converted:String time:String _ =
+    hours = chars take 2 joinedWith "" |> strToInt
+    rest = chars drop 2 take 6 joinedWith ""
+    pm = chars drop 8 joinedWith "" == "PM"
+    newHours = | pm -> hours % 12 + 12 | else -> hours % 12
+    newHours twoDigits ++ rest
+    chars:List[String] = time characters
+
+twoDigits:String n:Integer _ = | n < 10 -> "0" ++ intToStr n | else -> intToStr n

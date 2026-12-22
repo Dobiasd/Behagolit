@@ -13,7 +13,8 @@ from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 from .errors import BehagolitError, TypeCheckException
 from .lexing import is_operator
 from .syntax import Type, TypeName, TypeVariable, FunctionType, Expression, Literal, Variable, Call, Lambda, \
-    Sequence, Let, Guard, Definition, TypeDefinitions, Position, INTEGER, STRING, BOOLEAN, NONE, BUILT_IN_TYPES, \
+    Sequence, Let, Guard, Pattern, Definition, TypeDefinitions, Position, INTEGER, STRING, BOOLEAN, NONE, \
+    BUILT_IN_TYPES, \
     SECTION_PARAMETER, is_effect_variable, is_flexible, type_to_str, type_variables, substitute, type_names, \
     effects_to_str, function_type
 
@@ -332,7 +333,14 @@ class ExpressionChecker:
 
     def infer_guard(self, exp: Guard, env: Environment, hint: Optional[Type]) -> Tuple[Type, Effects]:
         effects: Effects = frozenset()
+        case_envs: List[Environment] = []
         for condition, _ in exp.cases:
+            if isinstance(condition, Pattern):
+                pattern_env, condition_effects = self.infer_pattern(condition, env)
+                case_envs.append(pattern_env)
+                effects |= condition_effects
+                continue
+            case_envs.append(env)
             t, condition_effects = self.infer(condition, env, BOOLEAN)
             if not self.context.fits(t, BOOLEAN):
                 raise error_at(f"The condition `{condition.source}` of the guard should be Boolean, but is "
@@ -340,14 +348,36 @@ class ExpressionChecker:
             effects |= condition_effects
         values = [value for _, value in exp.cases] + [exp.otherwise]
         result: Type = self.context.fresh()
-        for value in values:
-            t, value_effects = self.infer(value, env, hint if hint is not None else result)
+        for value, value_env in zip(values, case_envs + [env]):
+            t, value_effects = self.infer(value, value_env, hint if hint is not None else result)
             if not self.context.fits(t, result):
                 raise error_at(f"The cases of a guard must have the same type, but `{values[0].source}` is "
                                f"{self.context.show(result)}, and `{value.source}` is {self.context.show(t)}.",
                                value.position)
             effects |= value_effects
         return result, effects
+
+    def infer_pattern(self, pattern: Pattern, env: Environment) -> Tuple[Environment, Effects]:
+        """`subject is Constructor names`: the subject must be of the constructor's type. The names get the types of
+        its fields."""
+        owner = next((td for td in self.checker.types.values()
+                      for c in td.constructors if c.name == pattern.constructor), None)
+        if owner is None:
+            raise error_at(f"`{pattern.constructor}` is not a constructor.", pattern.position)
+        constructor = next(c for c in owner.constructors if c.name == pattern.constructor)
+        if pattern.names and len(pattern.names) != len(constructor.fields):
+            fields = " ".join(name for name, _ in constructor.fields)
+            raise error_at(f"`{pattern.constructor}` has {len(constructor.fields)} field(s) ({fields}), but the "
+                           f"pattern `{pattern.source}` names {len(pattern.names)}. Name all of them, or none.",
+                           pattern.position)
+        subject_type, effects = self.infer(pattern.subject, env)
+        mapping: Dict[str, Type] = {p: self.context.fresh() for p in owner.params}
+        expected = substitute(owner.type, mapping)
+        if not self.context.fits(subject_type, expected):
+            raise error_at(f"`{pattern.subject.source}` is {self.context.show(subject_type)}, so it can't be a "
+                           f"`{pattern.constructor}` (that's a {type_to_str(owner.type)}).", pattern.position)
+        names = {name: Entry(substitute(t, mapping)) for name, (_, t) in zip(pattern.names, constructor.fields)}
+        return (Environment(names, env) if names else env), effects
 
     def infer_lambda(self, exp: Lambda, env: Environment, hint: Optional[Type]) -> Tuple[Type, Effects]:
         expected = self.context.zonk(hint) if hint is not None else None

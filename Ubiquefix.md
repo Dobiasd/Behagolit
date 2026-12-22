@@ -177,6 +177,21 @@ An expression is read from left to right:
     ```
 
     A named step can't be the last one (nothing would use it).
+12. **Patterns**: a case of a guard can tell the options of a type apart: `| xs is Node x rest -> x + 1`. The case
+    matches if `xs` was made with `Node`, and its value can use the fields by the names after the constructor (all of
+    them, or none: `| v is Error -> true`). The fields are not patterns themselves; nested cases do that.
+    `T.match` is still there for handling every option (its type checks that none is missing); `is` is for when only
+    some options matter, and the `else` case covers the others.
+13. **Blocks**: a value after `->` (of a case, or of a lambda) that starts on the next line is a block. Its lines are
+    steps, like the lines of a body (rule 8), and the end of a line ends a lambda or a guard on it.
+
+    ```
+    describe:String s:Shape _ =
+        | s is Circle r ->
+            size = | r > 2 -> "big" | else -> "small"
+            "a " ++ size ++ " circle"
+        | else -> "something else"
+    ```
 
 A whole body with steps:
 

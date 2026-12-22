@@ -1,0 +1,34 @@
+# Cases of guards that tell the options of a type apart, and values on several lines after `->`.
+
+Shape := Circle radius:Integer | Rectangle width:Integer height:Integer | Dot
+
+area:Integer s:Shape _ =
+    | s is Circle r -> 3 * r * r
+    | s is Rectangle w h -> w * h
+    | else -> 0
+
+describe:String s:Shape _ =
+    | s is Dot -> "a dot"
+    | s is Circle r ->
+        size = | r > 2 -> "big" | else -> "small"
+        "a " ++ size ++ " circle"
+    | else ->
+        a = s area
+        "something with the area " ++ intToStr a
+
+# The end of a line in a block ends a lambda on it.
+plusTwo:Integer x:Integer =
+    | x > 1 ->
+        g = \y -> y + 1
+        g (g x)
+    | else -> 0
+
+main:None ! Output =
+    printLine (intToStr (plusTwo 5))
+    [Circle 1, Circle 3, Rectangle 2 5, Dot] forEach \s ->
+        s describe
+        |> printLine
+        s area
+        |> intToStr
+        |> printLine
+    printLine "done"

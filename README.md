@@ -79,8 +79,16 @@ constructor's fields, or just a value for a constructor without fields:
 area:Integer shape:Shape _ = shape Shape.match (\r -> 3 * r * r) (\w h -> w * h)
 ```
 
-Only the matching branch is evaluated. A type with a single constructor (a struct) also gets an accessor for each
-field, which is postfix: `p Point.x`.
+Only the matching branch is evaluated. When only some constructors matter, a case of a guard can test for one with
+`is`, and name its fields:
+
+```
+radius:Integer shape:Shape _ =
+    | shape is Circle r -> r
+    | else -> 0
+```
+
+A type with a single constructor (a struct) also gets an accessor for each field, which is postfix: `p Point.x`.
 
 ## Evaluation and effects
 
@@ -124,7 +132,16 @@ The value of a step (except the last one) is not used, so a step without effects
 (unless the step is of type `None`, like the assertion `| bad -> fail "..." | else -> none`), so a line that was meant
 to continue the previous one can't be silently ignored.
 
-A long expression continues on the lines indented under it (see [rule 9](Ubiquefix.md)).
+A long expression continues on the lines indented under it (see [rule 9](Ubiquefix.md)). A value after `->` (of a
+case of a guard, or of a lambda) that starts on the next line is a block of steps, too:
+
+```
+describe:String shape:Shape _ =
+    | shape is Circle r ->
+        size = | r > 2 -> "big" | else -> "small"
+        "a " ++ size ++ " circle"
+    | else -> "something else"
+```
 
 A definition without parameters is evaluated when it's first used. A pure one keeps its value (once per call of the
 function it's defined in, for sub-definitions); one with effects runs again at each use, so
@@ -154,7 +171,8 @@ happened.
 ## Examples
 
 The [examples](examples) include a [calculator](examples/calculator.bhg) (a recursive-descent parser),
-[tic-tac-toe](examples/tic_tac_toe.bhg) and a [word count](examples/word_count.bhg). Each has the input and the
+[tic-tac-toe](examples/tic_tac_toe.bhg), a [word count](examples/word_count.bhg), a [tiny Scheme](examples/scheme.bhg)
+and a few [HackerRank tasks](examples/hackerrank). Each has the input and the
 output of a run next to it.
 
 ## Usage

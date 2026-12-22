@@ -8,8 +8,8 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Sequence as PySequence, Union
 
 from .errors import BehagolitError
-from .syntax import Expression, Literal, Variable, Call, Lambda, Sequence, Let, Guard, Definition
-from .values import Function, Primitive, Value, apply
+from .syntax import Expression, Literal, Variable, Call, Lambda, Sequence, Let, Guard, Pattern, Definition
+from .values import Data, Function, Primitive, Value, apply
 
 
 class Constant:
@@ -128,7 +128,13 @@ def evaluate(exp: Expression, env: Environment) -> Value:
         return evaluate(exp.body, Environment({exp.name: evaluate(exp.value, env)}, env))
     if isinstance(exp, Guard):
         for condition, value in exp.cases:
-            if evaluate(condition, env):
+            if isinstance(condition, Pattern):
+                subject = evaluate(condition.subject, env)
+                assert isinstance(subject, Data)
+                if subject.constructor == condition.constructor:
+                    names: Dict[str, Union[Value, Constant]] = dict(zip(condition.names, subject.fields))
+                    return evaluate(value, Environment(names, env) if names else env)
+            elif evaluate(condition, env):
                 return evaluate(value, env)
         return evaluate(exp.otherwise, env)
     raise RuntimeError(f"Unknown expression {exp}.")

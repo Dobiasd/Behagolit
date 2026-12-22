@@ -1,0 +1,9 @@
+# HackerRank "Mini-Max Sum": the smallest and the largest sum of four of the five given numbers.
+
+main:None ! Input, Output =
+    numbers = readLine split " " map strToInt
+    total = numbers sum
+    (total - (numbers maximum) |> intToStr) ++ " " ++ (total - (numbers minimum) |> intToStr) |> printLine
+
+maximum:Integer xs:List[Integer] _ = xs fold (\m x -> | x > m -> x | else -> m) (xs at 0)
+minimum:Integer xs:List[Integer] _ = xs fold (\m x -> | x < m -> x | else -> m) (xs at 0)

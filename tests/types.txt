@@ -78,3 +78,15 @@ f = (\x -> x + 1) ; f 2  =>  Integer
 # A lambda extends as far as possible, also over `;`.
 f = \x -> x + 1 ; f 2  =>  error: line 1, column 19: Unknown name `f`.
 x = 1 ; x ++ "a"  =>  error: line 1, column 9: Argument `x` of type Integer does not fit parameter of type String of `++`.
+
+# A pattern gives the names the types of the fields.
+| numbers is Node x rest -> x | else -> 0  =>  Integer
+| numbers is Node x rest -> rest | else -> Empty  =>  List[Integer]
+| Just "a" is Just v -> v | else -> ""  =>  String
+| Circle 1 is Rectangle w h -> w * h | else -> 0  =>  Integer
+| readLine characters is Node c rest -> c | else -> ""  =>  String ! Input
+| 1 is Node x rest -> x | else -> 0  =>  error: line 1, column 8: `1` is Integer, so it can't be a `Node` (that's a List[a]).
+| numbers is Circle r -> r | else -> 0  =>  error: line 1, column 14: `numbers` is List[Integer], so it can't be a `Circle` (that's a Shape).
+| numbers is Node x -> x | else -> 0  =>  error: line 1, column 14: `Node` has 2 field(s) (head tail), but the pattern `numbers is Node x` names 1. Name all of them, or none.
+| numbers is Nope -> 1 | else -> 0  =>  error: line 1, column 14: `Nope` is not a constructor.
+| numbers is Node x rest -> x ++ "a" | else -> ""  =>  error: line 1, column 29: Argument `x` of type Integer does not fit parameter of type String of `++`.
