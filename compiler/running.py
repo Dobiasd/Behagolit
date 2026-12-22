@@ -1,21 +1,23 @@
 """Runs a program: lexing, parsing, type checking, evaluation."""
 
 import io as python_io
+import os
+import re
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, Iterable, Iterator, Optional, TextIO, TypeVar
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, TextIO, Tuple, TypeVar, Union
 
 from . import built_ins
 from .data_types import type_definitions
 from .checking import Environment as TypeEnvironment, Entry, check_program, check_expression, entries
 from .errors import BehagolitError
-from .evaluating import Environment, with_definitions, evaluate
+from .evaluating import Constant, Environment, with_definitions, evaluate
 from .lexing import lex
 from .parsing import Scope, parse, parse_expression, shape_of
-from .syntax import Definition, Expression, TypeDefinitions, describe, effects_to_str
+from .syntax import Definition, Expression, TypeDefinitions, Shape, describe, effects_to_str
 from .values import Value
 
 PRELUDE_PATH = Path(__file__).parent / "prelude.bhg"
@@ -30,6 +32,10 @@ class Program:
     scope: Scope
     type_env: TypeEnvironment
     prelude_definitions: Dict[str, Definition]
+    # The modules it imports (`import name`), with their file names.
+    imports: List[Tuple[str, "Program"]] = field(default_factory=list)
+    # The names of its own definitions in `type_env`, with their types.
+    own_entries: Dict[str, Entry] = field(default_factory=dict)
 
 
 @lru_cache(maxsize=1)
@@ -57,7 +63,8 @@ def load(source: str, scope: Scope, type_env: TypeEnvironment, known_types: Type
          prelude_definitions: Dict[str, Definition]) -> Program:
     definitions, types = parse(source, lex(source), scope)
     for name in types.keys() & known_types.keys():
-        raise BehagolitError(f"The type `{name}` is already defined in the prelude.", types[name].line)
+        where = "the prelude" if name in prelude_types() else "an imported module"
+        raise BehagolitError(f"The type `{name}` is already defined in {where}.", types[name].line)
     # Other names of the prelude can be defined again, but not the ones that come with its types.
     # (Also not in sub-definitions: list literals like `[1]` use `Node` and `Empty`.)
     nested = {d.name: d for d in all_definitions(definitions.values())}
@@ -65,24 +72,129 @@ def load(source: str, scope: Scope, type_env: TypeEnvironment, known_types: Type
         for name in type_definitions(known).keys() & nested.keys():
             line = nested[name].line or next(
                 (t.line for t in types.values() if name in type_definitions(t)), None)
-            raise BehagolitError(f"`{name}` comes with the type `{known.name}` of the prelude, "
+            where = "of the prelude" if known.name in prelude_types() else "of an imported module"
+            raise BehagolitError(f"`{name}` comes with the type `{known.name}` {where}, "
                                  f"so it can't be defined again.", line)
     all_types = known_types | types
     checked = check_program(definitions, all_types, type_env)
-    return Program(definitions, all_types, Scope(shape_of(definitions), scope), checked, prelude_definitions)
+    return Program(definitions, all_types, Scope(shape_of(definitions), scope), checked, prelude_definitions,
+                   own_entries=dict(checked.names))
 
 
-def load_program(source: str) -> Program:
-    """Parses and type checks a program, which can use the prelude."""
+def prelude_types() -> TypeDefinitions:
+    return prelude().types
+
+
+IMPORT = re.compile(r"import[ \t]+([a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*)[ \t]*(#.*)?$")
+
+
+def imports_of(source: str) -> Tuple[str, List[Tuple[str, int]]]:
+    """The lines `import name` (at the start of a line, anywhere in the file), and the source without them (as empty
+    lines, so the line numbers stay the same). `import shapes.circle` is the file `shapes/circle.bhg`."""
+    lines = source.split("\n")
+    names: List[Tuple[str, int]] = []
+    for index, line in enumerate(lines):
+        if line.startswith("import ") or line.startswith("import\t") or line == "import":
+            match = IMPORT.match(line)
+            if match is None:
+                raise BehagolitError("Expected the name of a module after `import`, like `import geometry` (for "
+                                     "the file geometry.bhg).", index + 1)
+            names.append((match.group(1), index + 1))
+            lines[index] = ""
+    return "\n".join(lines), names
+
+
+class Modules:
+    """The modules loaded for one program, by their paths, so each is loaded once."""
+
+    def __init__(self) -> None:
+        self.loaded: Dict[Path, Tuple[str, Program]] = {}
+        self.loading: List[Path] = []
+
+    def load(self, name: str, directory: Path, line: int) -> Tuple[str, Program]:
+        path = (directory / Path(*name.split("."))).with_suffix(".bhg").resolve()
+        if path in self.loaded:
+            return self.loaded[path]
+        label = os.path.relpath(path)
+        if path in self.loading:
+            cycle = " -> ".join(os.path.relpath(p) for p in self.loading[self.loading.index(path):] + [path])
+            raise BehagolitError(f"The modules import each other: {cycle}.", line)
+        if not path.is_file():
+            raise BehagolitError(f"There is no module `{name}` (the file {label}).", line)
+        self.loading.append(path)
+        try:
+            program = load_with_imports(path.read_text(encoding="utf-8"), path.parent, self)
+        except BehagolitError as e:
+            if e.file is None:
+                e.file = label
+            raise
+        finally:
+            self.loading.pop()
+        self.loaded[path] = (label, program)
+        return label, program
+
+
+def load_with_imports(source: str, directory: Path, modules: Modules) -> Program:
+    """Parses and type checks a program (or a module), which can use the prelude and the modules it imports.
+    The names of a module are its top-level definitions and types (not the ones of the modules it imports)."""
     base = prelude()
-    return load(source, base.scope, base.type_env, base.types, base.definitions)
+    source, names = imports_of(source)
+    imported = [modules.load(name, directory, line) for name, line in names]
+    shapes: Dict[str, Shape] = {}
+    entries_: Dict[str, Entry] = {}
+    types: TypeDefinitions = dict(base.types)
+    origin: Dict[str, str] = {}
+    for (label, module), (_, line) in zip(imported, names):
+        for name, definition in module.definitions.items():
+            if name in origin and origin[name] != label:
+                raise BehagolitError(f"`{name}` is defined in both {origin[name]} and {label}.", line)
+            origin[name] = label
+            shapes[name] = definition.shape
+            entries_[name] = module.own_entries[name]
+        for name, td in module.types.items():
+            if name in types and types[name] is not td:
+                raise BehagolitError(f"The type `{name}` is defined in two modules.", line)
+            types[name] = td
+    scope = Scope(shapes, base.scope) if shapes else base.scope
+    type_env = TypeEnvironment(entries_, base.type_env) if entries_ else base.type_env
+    program = load(source, scope, type_env, types, base.definitions)
+    for name, definition in program.definitions.items():
+        if name in origin:
+            raise BehagolitError(f"`{name}` is already defined in {origin[name]}.", definition.line)
+    program.imports = imported
+    return program
+
+
+def load_program(source: str, directory: Optional[Path] = None) -> Program:
+    """Parses and type checks a program, which can use the prelude, and import modules from `directory` (by default,
+    the current one)."""
+    return load_with_imports(source, directory or Path.cwd(), Modules())
 
 
 def environment(program: Program) -> Environment:
     # The prelude has its own environment, so a program's definitions do not change what the prelude uses.
     prelude_env = with_definitions(program.prelude_definitions,
                                    with_definitions(built_in_definitions(), Environment({})))
-    return with_definitions(program.definitions, Environment({}, prelude_env, in_program=True))
+    return module_environment(program, prelude_env, None, {})
+
+
+def module_environment(program: Program, prelude_env: Environment, file: Optional[str],
+                       done: Dict[int, Environment]) -> Environment:
+    """The environment of a program or module: the names it imports, then its own definitions. Each module is
+    evaluated once (in its own environment), even if several modules import it."""
+    if id(program) in done:
+        return done[id(program)]
+    imported: Dict[str, Union[Value, Constant]] = {}
+    for label, module in program.imports:
+        module_env = module_environment(module, prelude_env, label, done)
+        for name in module.definitions:
+            imported[name] = module_env.names[name]
+    parent = Environment(imported, prelude_env, in_program=True, file=file)
+    env = with_definitions(program.definitions, parent)
+    if env is parent:
+        env = Environment({}, parent)
+    done[id(program)] = env
+    return env
 
 
 def with_big_stack(function: Callable[[], R]) -> R:
@@ -113,9 +225,10 @@ def with_big_stack(function: Callable[[], R]) -> R:
     return result[0]
 
 
-def run_source(source: str, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> None:
-    """Runs the `main` of a program."""
-    program = load_program(source)
+def run_source(source: str, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None,
+               directory: Optional[Path] = None) -> None:
+    """Runs the `main` of a program. Its imports are relative to `directory` (by default, the current one)."""
+    program = load_program(source, directory)
     if "main" not in program.definitions:
         raise BehagolitError("The program has no `main`.")
     built_ins.io = built_ins.IO(stdin or sys.stdin, stdout or sys.stdout)
@@ -125,10 +238,10 @@ def run_source(source: str, stdin: Optional[TextIO] = None, stdout: Optional[Tex
         built_ins.io = built_ins.IO(sys.stdin, sys.stdout)
 
 
-def run_to_string(source: str, stdin: str = "") -> str:
+def run_to_string(source: str, stdin: str = "", directory: Optional[Path] = None) -> str:
     """Runs a program with the given input and returns its output."""
     output = python_io.StringIO()
-    run_source(source, python_io.StringIO(stdin), output)
+    run_source(source, python_io.StringIO(stdin), output, directory)
     return output.getvalue()
 
 

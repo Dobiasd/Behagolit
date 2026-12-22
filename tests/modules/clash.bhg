@@ -1,0 +1,5 @@
+import geometry
+
+area:Integer x:Integer = x
+
+main:None ! Output = printLine "unreachable"

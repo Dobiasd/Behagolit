@@ -1,0 +1,37 @@
+# Reads expressions: from a line to its tokens, and from the tokens to a value.
+
+import values
+
+# A parsed value, and the tokens after it.
+Parsed := Parsed value:Value rest:List[String]
+
+# The words of a line; parentheses and ' are words of their own.
+tokens:List[String] line:String _ = line characters fold addChar [] map (reverse joined) reverse filter (!= "")
+    addChar:List[List[String]] words:List[List[String]] _ c:String =
+        | c == "(" || c == ")" || c == "'" -> [] prepend ([c] prepend words)
+        | c == " " -> [] prepend words
+        | words is Node word rest -> Node (Node c word) rest
+        | else -> [[c]]
+    joined:String cs:List[String] _ = cs joinedWith ""
+
+parse:Parsed tokens:List[String] _ =
+    | tokens is Node t rest ->
+        | t == "(" -> rest items []
+        | t == ")" -> Parsed (Error "unexpected )") rest
+        | t == "'" -> rest parse quoted
+        | t characters all isDigit -> Parsed (Num (strToInt t)) rest
+        | else -> Parsed (Sym t) rest
+    | else -> Parsed (Error "unexpected end") []
+
+# The items of a list up to its `)`, and the ones before, in reverse order.
+items:Parsed tokens:List[String] _ before:List[Value] =
+    | tokens is Node t rest ->
+        | t == ")" -> Parsed (Lst (before reverse)) rest
+        | else -> next Parsed.rest items (Node (next Parsed.value) before)
+    | else -> Parsed (Error "missing )") []
+    next:Parsed = tokens parse
+
+quoted:Parsed p:Parsed _ = Parsed (Lst [Sym "quote", p Parsed.value]) (p Parsed.rest)
+
+isDigit:Boolean c:String _ = "0123456789" characters contains c
+

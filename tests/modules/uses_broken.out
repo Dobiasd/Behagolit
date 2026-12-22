@@ -1,0 +1,1 @@
+error: tests/modules/broken.bhg: line 1, column 18, in `broken`: `broken` should be Integer, but `"text"` is String.

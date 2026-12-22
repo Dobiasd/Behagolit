@@ -1,0 +1,1 @@
+error: tests/modules/cycleB.bhg: line 1: The modules import each other: tests/modules/cycleA.bhg -> tests/modules/cycleB.bhg -> tests/modules/cycleA.bhg.

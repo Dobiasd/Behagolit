@@ -4,6 +4,7 @@ of a file. Expressions are evaluated and shown with their types, `name = value` 
 """
 
 import sys
+from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, TextIO, Tuple
 
 from . import built_ins
@@ -13,13 +14,14 @@ from .evaluating import Environment, evaluate
 from .lexing import lex, Token, Name, Colon, ColonEqual, LeftBracket, RightBracket, Assignment, LineEnd, ScopeOpen, \
     ScopeClose
 from .parsing import Scope, ExpressionParser, check_parameter_name
-from .running import Program, load_program, environment, with_big_stack
+from .running import IMPORT, Program, load_program, environment, with_big_stack
 from .syntax import Expression, VALUE, describe, type_to_str, effects_to_str
 from .values import Value, show
 
 HELP = """\
 Type an expression to see its value and its type, e.g. `1 upTo 4 map (* 2) sum`.
   name = expression       keeps the value, for the following lines
+  import name             imports the module name.bhg
   name:Type ... = body    adds a definition (or replaces the one with the same name),
                           also a type definition like `Point := Point x:Integer y:Integer`.
                           After a line that ends with `=`, `:=`, `(`, `[`, `,` or `->`, more lines follow, until an
@@ -53,7 +55,11 @@ def layout_free(tokens: List[Token]) -> List[Token]:
 
 
 def defined_name(chunk: str) -> Optional[str]:
-    """The name a definition defines, if the text is one: `name:...` or `Type := ...` or `Type[a] := ...`."""
+    """The name a definition defines, if the text is one: `name:...` or `Type := ...` or `Type[a] := ...`.
+    `import name` counts as a definition (of itself)."""
+    first = next((line for line in chunk.split("\n") if line.strip() and not line.strip().startswith("#")), "")
+    if IMPORT.match(first):
+        return first.strip()
     tokens = layout_free(lex(chunk))
     if len(tokens) < 2 or not isinstance(tokens[0], Name):
         return None
@@ -67,14 +73,16 @@ def defined_name(chunk: str) -> Optional[str]:
 
 
 class Session:
-    def __init__(self, source: str = "") -> None:
+    def __init__(self, source: str = "", directory: Optional[Path] = None) -> None:
+        # Where the modules are that the session imports.
+        self.directory = directory
         self.definitions: Dict[str, str] = {}
         for chunk in chunks(source):
             name = defined_name(chunk)
             if name is None:
                 raise BehagolitError(f"Not a definition: {chunk.splitlines()[0]}")
             self.definitions[name] = chunk
-        self.program: Program = load_program(self.source())
+        self.program: Program = load_program(self.source(), directory)
         # The values kept with `name = expression`.
         self.values: Dict[str, Tuple[Value, Entry]] = {}
 
@@ -85,7 +93,7 @@ class Session:
         definitions = dict(self.definitions)
         definitions[name] = chunk
         try:
-            program = load_program("\n".join(definitions.values()))
+            program = load_program("\n".join(definitions.values()), self.directory)
         except BehagolitError as e:
             # Lines are counted from the start of the new definition, if the error is in it.
             names = list(definitions)
@@ -130,7 +138,7 @@ class Session:
         name = defined_name(text)
         if name is not None:
             self.define(text, name)
-            return f"defined `{name}`"
+            return f"imported `{name[len('import'):].strip()}`" if IMPORT.match(name) else f"defined `{name}`"
         tokens = layout_free(lex(stripped))
         if len(tokens) >= 2 and isinstance(tokens[0], Name) and isinstance(tokens[1], Assignment):
             name_token = tokens[0]
@@ -169,7 +177,8 @@ def inputs(read: Callable[[str], Optional[str]]) -> Iterator[str]:
         yield "\n".join(lines)
 
 
-def repl(stdin: TextIO, stdout: TextIO, source: str = "", interactive: bool = False) -> None:
+def repl(stdin: TextIO, stdout: TextIO, source: str = "", interactive: bool = False,
+         directory: Optional[Path] = None) -> None:
     def read(prompt: str) -> Optional[str]:
         if interactive:
             try:
@@ -182,7 +191,7 @@ def repl(stdin: TextIO, stdout: TextIO, source: str = "", interactive: bool = Fa
 
     built_ins.io = built_ins.IO(stdin, stdout)
     try:
-        session = Session(source)
+        session = Session(source, directory)
         if interactive:
             stdout.write("Behagolit. Type :h for help.\n")
         for text in inputs(read):
@@ -212,4 +221,4 @@ def main(path: Optional[str]) -> None:
             import readline  # noqa: F401  (line editing and history for `input`)
         except ImportError:
             pass
-    repl(sys.stdin, sys.stdout, source, interactive)
+    repl(sys.stdin, sys.stdout, source, interactive, Path(path).parent if path is not None else None)

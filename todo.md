@@ -9,7 +9,7 @@ Things that fit the language as it is now.
 - tailrec annotation that fails compilation of the function is not tail recursive?
 - enums / sum type classes should have a fromString function, like a factory stuff
 - explain no member functions, just structs and free functions
-- support modules for encapsulation
+- support modules for encapsulation (done: `import name`; private helpers are sub-definitions. Maybe an explicit export list?)
 - syntax highlighting bauen
 - online playground bauen
 - integer literals mit separator schreiben können: 1_234_562

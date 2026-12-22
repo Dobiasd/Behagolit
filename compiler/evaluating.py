@@ -49,9 +49,12 @@ class Environment:
     and whether that's part of the program (not of the prelude)."""
 
     def __init__(self, names: Dict[str, Union[Value, Constant]], parent: Optional[Environment] = None,
-                 definition: Optional[str] = None, in_program: Optional[bool] = None) -> None:
+                 definition: Optional[str] = None, in_program: Optional[bool] = None,
+                 file: Optional[str] = None) -> None:
         self.names = names
         self.parent = parent
+        # The file of the imported module that the definitions are from (`None` for the program that was run).
+        self.file: Optional[str] = file or (parent.file if parent else None)
         self.definition: Optional[str] = definition or (parent.definition if parent else None)
         self.in_program: bool = in_program if in_program is not None else (parent.in_program if parent else False)
 
@@ -146,4 +149,5 @@ def locate(error: BehagolitError, exp: Expression, env: Environment) -> None:
     if error.line is None and env.in_program and exp.position is not None:
         error.line, error.column = exp.position
         error.definition = env.definition
+        error.file = env.file
 

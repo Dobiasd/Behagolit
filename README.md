@@ -168,10 +168,19 @@ Strings are joined with `++` and taken apart with `characters` (`"ab" characters
 (`[1, 2] show` is `"[1, 2]"`). `fail "message"` stops the program with an error, which shows where in the program it
 happened.
 
+## Modules
+
+`import geometry` at the start of a line makes the top-level definitions and types of the file `geometry.bhg` (next to
+the importing file) available; `import shapes.circle` is the file `shapes/circle.bhg`. A module has no `main`, and it
+can import other modules, but their names are not passed on: a program sees only what it imports itself. To keep a
+helper private, make it a sub-definition. A name can't come from two places (two modules, or a module and the program),
+and modules can't import each other in a cycle. Errors in a module name its file. See the [Scheme
+interpreter](examples/scheme), which is split into modules.
+
 ## Examples
 
 The [examples](examples) include a [calculator](examples/calculator.bhg) (a recursive-descent parser),
-[tic-tac-toe](examples/tic_tac_toe.bhg), a [word count](examples/word_count.bhg), a [tiny Scheme](examples/scheme.bhg)
+[tic-tac-toe](examples/tic_tac_toe.bhg), a [word count](examples/word_count.bhg), a [tiny Scheme](examples/scheme/main.bhg)
 and a few [HackerRank tasks](examples/hackerrank). Each has the input and the
 output of a run next to it.
 

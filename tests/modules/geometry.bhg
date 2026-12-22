@@ -1,0 +1,10 @@
+# A module: its top-level definitions and types can be used by the programs that import it.
+
+import shapes.circle
+
+Rectangle := Rectangle width:Integer height:Integer
+
+area:Integer r:Rectangle _ = r Rectangle.width * r Rectangle.height
+
+# Uses `circleArea` from shapes/circle.bhg. A program that imports this module doesn't see that name.
+circleOrSquareArea:Integer size:Integer _ = | size > 2 -> size circleArea | else -> size * size

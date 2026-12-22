@@ -1,0 +1,3 @@
+import broken
+
+main:None ! Output = printLine "unreachable"

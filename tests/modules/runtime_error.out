@@ -1,0 +1,1 @@
+error: tests/modules/shapes/circle.bhg: line 6, column 35, in `inverse`: Division by zero.

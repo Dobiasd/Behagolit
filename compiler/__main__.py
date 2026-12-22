@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 from .errors import BehagolitError
 from .running import run_source
@@ -26,10 +27,11 @@ def main() -> None:
     with open(path, encoding="utf-8") as file:
         source = file.read()
     try:
-        run_source(source)
+        run_source(source, directory=Path(path).parent)
     except BehagolitError as e:
         sys.stdout.flush()  # The output so far comes before the error.
-        print(f"{path}: {e}", file=sys.stderr)
+        # An error in an imported module names its file.
+        print(str(e) if e.file is not None else f"{path}: {e}", file=sys.stderr)
         sys.exit(1)
 
 

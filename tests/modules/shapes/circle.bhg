@@ -1,0 +1,6 @@
+circleArea:Integer r:Integer _ = 3 * r * r
+
+half:Integer n:Integer = n / 2
+
+# Fails at runtime for 0.
+inverse:Integer n:Integer _ = 100 / n

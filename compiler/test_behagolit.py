@@ -11,6 +11,7 @@ In `resolution.txt` and `types.txt`, the definitions above the `===` line can be
 """
 
 import io
+import os
 import unittest
 from pathlib import Path
 from typing import Callable, Iterator, List, Tuple
@@ -74,15 +75,33 @@ class TestBehagolit(unittest.TestCase):
                 self.assertEqual(expected, result_or_error(lambda: run_to_string(program, stdin)))
 
     def test_programs(self) -> None:
-        paths = sorted((TESTS / "programs").glob("*.bhg")) + sorted(EXAMPLES.rglob("*.bhg"))
+        # The programs (not the modules they import) have their expected output next to them.
+        paths = [p for p in sorted((TESTS / "programs").glob("*.bhg")) + sorted(EXAMPLES.rglob("*.bhg"))
+                 if p.with_suffix(".out").exists()]
         self.assertGreater(len(paths), 0)
         for path in paths:
             with self.subTest(str(path.relative_to(path.parent.parent))):
                 stdin = path.with_suffix(".in")
                 expected = path.with_suffix(".out").read_text(encoding="utf-8")
                 output = run_to_string(path.read_text(encoding="utf-8"),
-                                       stdin.read_text(encoding="utf-8") if stdin.exists() else "")
+                                       stdin.read_text(encoding="utf-8") if stdin.exists() else "", path.parent)
                 self.assertEqual(expected, output)
+
+    def test_modules(self) -> None:
+        """Programs that import modules, with their output or error. (Paths in errors are relative to the current
+        directory, which is the root of the repository.)"""
+        paths = [p for p in sorted((TESTS / "modules").glob("*.bhg")) if p.with_suffix(".out").exists()]
+        self.assertGreater(len(paths), 0)
+        cwd = Path.cwd()
+        os.chdir(TESTS.parent)
+        try:
+            for path in paths:
+                with self.subTest(path.name):
+                    expected = path.with_suffix(".out").read_text(encoding="utf-8")
+                    output = result_or_error(lambda: run_to_string(path.read_text(encoding="utf-8"), "", path.parent))
+                    self.assertEqual(expected.rstrip("\n"), output.rstrip("\n"))
+        finally:
+            os.chdir(cwd)
 
     def test_session(self) -> None:
         """An interactive session, with the input `session/session.in`."""

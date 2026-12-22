@@ -1,0 +1,18 @@
+# A tiny Scheme: reads one expression per line, evaluates it, and prints the result.
+# It knows integers, `define`, `lambda`, `if`, `quote` (also as '), and the built-ins
+# + - * < = list car cdr cons null?.
+
+import values
+import reader
+import evaluator
+
+main:None ! Input, Output = readLines fold step (State (Lst []) globals) |> ignore
+    step:State ! Output state:State _ line:String =
+        printLine (next State.result show)
+        next
+        next:State = line tokens parse Parsed.value topLevel (state State.env)
+
+ignore:None state:State = none
+
+globals:List[Binding] = ["+", "-", "*", "<", "=", "list", "car", "cdr", "cons", "null?"] map \n -> Binding n (Builtin n)
+

@@ -1,0 +1,25 @@
+# The values of the tiny Scheme, and how they are shown.
+
+Value := Num n:Integer | Sym name:String | Lst items:List[Value] | Closure params:List[String] body:Value env:List[Binding]
+    | Builtin name:String | Error message:String
+
+Binding := Binding name:String value:Value
+
+symbolName:String v:Value _ = | v is Sym name -> name | else -> ""
+
+elements:List[Value] v:Value _ = | v is Lst items -> items | else -> []
+
+number:Integer v:Value _ = | v is Num n -> n | else -> 0
+
+isError:Boolean v:Value = | v is Error -> true | else -> false
+
+truth:Value b:Boolean = | b -> Sym "#t" | else -> Sym "#f"
+
+show:String v:Value _ =
+    | v is Num n -> intToStr n
+    | v is Sym name -> name
+    | v is Lst items -> "(" ++ (items map show joinedWith " ") ++ ")"
+    | v is Closure -> "<lambda>"
+    | v is Builtin name -> "<" ++ name ++ ">"
+    | v is Error message -> "error: " ++ message
+    | else -> fail "unknown value"

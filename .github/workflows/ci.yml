@@ -20,7 +20,8 @@ jobs:
         run: |
           mypy --strict compiler/*.py
           python3 -m unittest compiler/test_behagolit.py
-          for example in examples/*.bhg examples/*/*.bhg; do
-            input="${example%.bhg}.in"; [ -f "$input" ] || input=/dev/null
-            python3 -m compiler "$example" < "$input" > /dev/null
+          # The programs (not the modules they import) have their expected output next to them.
+          for output in $(find examples -name '*.out'); do
+            input="${output%.out}.in"; [ -f "$input" ] || input=/dev/null
+            python3 -m compiler "${output%.out}.bhg" < "$input" | diff - "$output"
           done

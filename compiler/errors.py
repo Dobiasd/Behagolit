@@ -11,6 +11,8 @@ class BehagolitError(Exception):
         self.message = message
         self.line, self.column = position or (line, column)
         self.definition = definition
+        # The file of an imported module, if the error is there (not in the program that was run).
+        self.file: Optional[str] = None
 
     def locate(self, line: Optional[int], definition: Optional[str]) -> None:
         """Adds where the error happened, unless a more precise location (e.g., an inner definition) is known."""
@@ -27,7 +29,8 @@ class BehagolitError(Exception):
             location.append(f"column {self.column}")
         if self.definition is not None:
             location.append(f"in `{self.definition}`")
-        return f"{', '.join(location)}: {self.message}" if location else self.message
+        text = f"{', '.join(location)}: {self.message}" if location else self.message
+        return f"{self.file}: {text}" if self.file is not None else text
 
 
 class ParseException(BehagolitError):

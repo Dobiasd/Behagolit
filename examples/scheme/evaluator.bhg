@@ -1,0 +1,56 @@
+# Evaluates expressions.
+
+import values
+
+# The result of a line, and the environment for the next lines.
+State := State result:Value env:List[Binding]
+
+# `(define name value)` adds `name` to the environment. Everything else is just evaluated.
+topLevel:State expr:Value _ env:List[Binding] =
+    | expr elements length == 3 && expr elements at 0 == Sym "define" ->
+        name = expr elements at 1 symbolName
+        State (Sym name) (Node (Binding name (expr elements at 2 eval env)) env)
+    | else -> State (expr eval env) env
+
+eval:Value expr:Value _ env:List[Binding] =
+    | expr is Sym name -> env lookup name
+    | expr is Lst items -> items evalForm env
+    | else -> expr
+
+evalForm:Value items:List[Value] _ env:List[Binding] =
+    | items is Node head args ->
+        | head == Sym "quote" -> args at 0
+        | head == Sym "if" -> | args at 0 eval env != Sym "#f" -> args at 1 eval env | else -> args at 2 eval env
+        | head == Sym "lambda" -> Closure (args at 0 elements map symbolName) (args at 1) env
+        | else -> head eval env apply (args map \a -> a eval env) env
+    | else -> Error "empty application"
+
+lookup:Value env:List[Binding] _ name:String =
+    | env is Node b rest -> | b Binding.name == name -> b Binding.value | else -> rest lookup name
+    | else -> Error ("unknown name " ++ name)
+
+# A closure sees its own environment first, then the one of the call (so that functions defined later, like the
+# function itself, can be called).
+apply:Value f:Value _ args:List[Value] callerEnv:List[Binding] =
+    | args any isError -> args filter isError at 0
+    | f is Closure params body env -> body eval (params zipped args append env append callerEnv)
+    | f is Builtin name -> name builtin args
+    | f is Error message -> f
+    | else -> Error ("not a function: " ++ f show)
+
+zipped:List[Binding] names:List[String] _ values:List[Value] =
+    | names is Node n ns -> | values is Node v vs -> Node (Binding n v) (ns zipped vs) | else -> []
+    | else -> []
+
+builtin:Value name:String _ args:List[Value] =
+    | name == "list" -> Lst args
+    | name == "car" -> | args at 0 elements is Node x rest -> x | else -> Error "car of ()"
+    | name == "cdr" -> | args at 0 elements is Node x rest -> Lst rest | else -> Error "cdr of ()"
+    | name == "cons" -> Lst (Node (args at 0) (args at 1 elements))
+    | name == "null?" -> truth (args at 0 elements isEmpty)
+    | name == "<" -> truth (args at 0 number < args at 1 number)
+    | name == "=" -> truth (args at 0 == args at 1)
+    | name == "+" -> Num (args map number sum)
+    | name == "*" -> Num (args map number fold * 1)
+    | else -> Num (args at 0 number - args at 1 number)
+
