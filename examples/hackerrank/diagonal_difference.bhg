@@ -6,6 +6,6 @@ main:None ! Input, Output =
     rows = readLines map \line -> line split " " map strToInt
     primary = 0 upTo (n - 1) map (\i -> rows at i at i) sum
     secondary = 0 upTo (n - 1) map (\i -> rows at i at (n - 1 - i)) sum
-    (primary - secondary) abs |> intToStr |> printLine
+    (primary - secondary) abs intToStr |> printLine
 
 abs:Integer x:Integer _ = | x < 0 -> 0 - x | else -> x

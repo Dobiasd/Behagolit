@@ -3,7 +3,7 @@
 main:None ! Input, Output = readLine converted |> printLine
 
 converted:String time:String _ =
-    hours = chars take 2 joinedWith "" |> strToInt
+    hours = chars take 2 joinedWith "" strToInt
     rest = chars drop 2 take 6 joinedWith ""
     pm = chars drop 8 joinedWith "" == "PM"
     newHours = | pm -> hours % 12 + 12 | else -> hours % 12

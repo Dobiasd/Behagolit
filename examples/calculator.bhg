@@ -9,7 +9,7 @@ Parsed := Parsed value:Integer rest:List[Token]
 main:None ! Input, Output = readLines forEach \line -> line ++ " = " ++ (line characters tokens evaluate) |> printLine
 
 evaluate:String tokens:List[Token] _ =
-    result Parsed.rest List.match (result Parsed.value |> intToStr) \t rest -> "error"
+    result Parsed.rest List.match (result Parsed.value intToStr) \t rest -> "error"
     result:Parsed = tokens expression
 
 tokens:List[Token] chars:List[String] _ =
@@ -18,7 +18,7 @@ tokens:List[Token] chars:List[String] _ =
         | c isDigit -> number chars
         | else -> Node (Symbol c) (rest tokens)
     number:List[Token] digits:List[String] =
-        Node (Number (digits takeWhile isDigit joinedWith "" |> strToInt)) (digits dropWhile isDigit tokens)
+        Node (Number (digits takeWhile isDigit joinedWith "" strToInt)) (digits dropWhile isDigit tokens)
 
 isDigit:Boolean c:String _ = "0123456789" characters contains c
 

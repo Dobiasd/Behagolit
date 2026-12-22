@@ -131,7 +131,7 @@ An expression is read from left to right:
    error: `1 + * 2`.
 5. **The pipe** `x |> f a b` is `f x a b`: `x` becomes the first argument of `f`, whatever `f`'s shape. It binds
    looser than all operators: `1 + 2 |> square` is `square (1 + 2)`. It's mainly for prefix functions:
-   `numbers sum |> intToStr |> printLine`.
+   `numbers sum intToStr |> printLine`.
 6. **`;`** separates the steps of a sequence (`printLine "a" ; printLine "b"`) and binds loosest of all.
 7. **Lambdas** `\x y -> body` extend as far as possible: to the closing parenthesis, the next `|` (of a guard), or
    the end of the line, including any `;`. So `numbers map \x -> x * 2` works without parentheses, but
@@ -206,7 +206,7 @@ main:None ! Input, Output =
     numbers
     map square
     sum
-    |> intToStr
+    intToStr
     |> printLine
     name = readLine
     | name == "" -> printLine "Bye."
@@ -226,7 +226,7 @@ numbers map square map square sum          # sum (map (map numbers square) squar
 numbers filter (% 2 == 0) map (* 10) sum   # sections as arguments
 numbers map \x -> x * 2                    # a lambda as the last argument
 numbers (map square sum)                   # a section is a reusable pipeline
-numbers sum |> intToStr |> printLine       # |> feeds prefix functions
+numbers sum intToStr |> printLine          # |> feeds prefix functions
 numbers |> map square |> sum               # |> also works with infix and postfix functions
 numbers map (map square) sum               # type error: `map square` is (List[Integer] -> List[Integer])
 1 upTo 15 map fizzBuzz joinedWith ", " |> printLine  # see examples/fizzbuzz.bhg
@@ -257,6 +257,56 @@ bodies. It's a [Pratt parser](https://en.wikipedia.org/wiki/Operator-precedence_
 starts an expression, an infix or postfix name continues it. The type checker runs afterwards and only checks the
 structure; it never changes it. Values that are not names (results of calls, lambdas, expressions in parentheses)
 have no shape. They are applied by rule 2, so `adder 40 2` works because `adder 40` returns a function.
+
+### Grammar
+
+The grammar is not context free, for two reasons, and both are handled before parsing proper:
+
+- **Layout** (rules 8, 9 and 13), like Python's or Haskell's
+  [off-side rule](https://en.wikipedia.org/wiki/Off-side_rule): the lexer turns indentation into INDENT and DEDENT
+  tokens, and the ends of lines into NEWLINE tokens, which separate steps where a block expects them.
+- **Shapes** (rules 1 to 4): whether a name takes a left argument depends on its declaration. Since the parser reads
+  all headers first, every name token already has its shape when expressions are parsed. Below, `prefix`, `postfix`
+  and `infix` are names of that shape, `operator` is a name made of symbols, and `name` is any name.
+
+With these tokens, the rest is an ordinary grammar (`{x}` is any number of `x`, `[x]` is an optional `x`):
+
+```
+program     = { import | definition | typedef } ;
+import      = "import" module { "." module } ;
+typedef     = Type [ "[" var { "," var } "]" ] ":=" constructor { "|" constructor } ;
+constructor = Constructor { field ":" type } ;
+definition  = name ":" type [ "!" effects ] params "=" body [ INDENT { definition } DEDENT ] ;
+params      = { param } [ "_" { param } ] ;         (* at most one parameter before the "_" *)
+param       = name ":" type ;
+type        = Type [ "[" type { "," type } "]" ] | var
+            | "(" [ type "_" [ types ] | types ] "->" type [ "!" effects ] ")" ;   (* "_" as in params *)
+types       = type { "," type } ;
+effects     = effect { "," effect } ;
+body        = steps | NEWLINE INDENT steps { NEWLINE steps } DEDENT ;
+
+steps       = step { ";" step } ;
+step        = [ name "=" ] ( pipeline | guard ) ;
+pipeline    = chain { "|>" atom { atom } } ;
+chain       = [ section ] operand { operator operand } ;   (* operators by level, see rule 3 *)
+section     = ( postfix | infix { atom } | operator operand ) ;      (* only at the start, rule 4 *)
+operand     = ( prefix { atom } | atom { atom } ) { postfix | infix atom } ;
+atom        = literal | name | "(" ( steps | operator ) ")" | list | lambda ;
+list        = "[" [ steps { "," steps } [ "," ] ] "]" ;
+lambda      = "\" ( name | param ) { name | param } "->" value ;
+guard       = { "|" case "->" value } "|" "else" "->" value ;
+case        = steps | steps "is" pattern ;
+pattern     = Constructor { field_pattern } | list_pattern ;
+field_pattern = name | "_" | literal | Constructor | "(" pattern ")" | list_pattern ;
+list_pattern  = "[" [ field_pattern { "," field_pattern } [ "," ] ] "]" ;
+value       = steps | NEWLINE INDENT steps { NEWLINE steps } DEDENT ;
+literal     = integer | string | "true" | "false" | "none" ;
+```
+
+A lambda and the `else` value of a guard extend as far as possible (to a closing parenthesis, a `|` of an outer
+guard, or the end of the line), which the grammar above leaves ambiguous; it's resolved like the "dangling else":
+the inner one takes everything. A line in a body that starts with `postfix`, `infix` or `|>` continues the line
+before it instead of being a new step (rule 8).
 
 ### Prior art
 

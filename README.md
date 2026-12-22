@@ -27,7 +27,7 @@ Everything here is experimental, intended for my learning and entertainment, and
 ## Example
 
 ```
-main:None ! Output = 1 upTo 4 map square sum |> intToStr |> printLine
+main:None ! Output = 1 upTo 4 map square sum intToStr |> printLine
 
 square:Integer x:Integer = x * x
 ```
@@ -135,7 +135,7 @@ main:None ! Input, Output =
     readLines
     map strToInt
     sum
-    |> intToStr
+    intToStr
     |> printLine
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 ```
@@ -168,7 +168,7 @@ describe:String shape:Shape _ =
 A definition without parameters is evaluated when it's first used. A pure one keeps its value (once per call of the
 function it's defined in, for sub-definitions); one with effects runs again at each use, so
 `line:String ! Input = readLine` reads a new line each time (to read it once, use a step: `line = readLine`). `readLines` reads all remaining lines into a list:
-`readLines map strToInt sum |> intToStr |> printLine` prints the sum of the numbers in the input.
+`readLines map strToInt sum intToStr |> printLine` prints the sum of the numbers in the input.
 
 ### Effect variables
 
