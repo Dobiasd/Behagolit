@@ -2,6 +2,6 @@
 
 main:None ! Input, Output =
     n = readLine |> strToInt
-    1 upTo n forEach \i -> " " repeated (n - i) ++ ("#" repeated i) |> printLine
+    1 upTo n forEach \i -> " " repeated (n - i) ++ "#" repeated i |> printLine
 
 repeated:String s:String _ n:Integer = 1 upTo n map (const s) joinedWith ""
