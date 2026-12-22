@@ -16,4 +16,4 @@ main:None ! Output =
     3 (^ 2) |> show
     1 upTo 3 map (adder 10) sum |> show
     (\x y -> x - y) 10 3 |> show
-    show:None ! Output n:Integer = printLine (intToStr n)
+    show:None ! Output n:Integer = printLine (n intToStr)

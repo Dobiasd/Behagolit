@@ -18,7 +18,7 @@ isError:Boolean v:Value = | v is Error -> true | else -> false
 truth:Value b:Boolean = | b -> Sym "#t" | else -> Sym "#f"
 
 show:String v:Value _ =
-    | v is Num n -> intToStr n
+    | v is Num n -> n intToStr
     | v is Sym name -> name
     | v is Lst items -> "(" ++ (items map show joinedWith " ") ++ ")"
     | v is Closure -> "<lambda>"

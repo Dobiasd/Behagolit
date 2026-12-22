@@ -1,1 +1,1 @@
-error: line 4, column 45, in `main`: Unknown name `circleArea`.
+error: line 4, column 35, in `main`: Unknown name `circleArea`.

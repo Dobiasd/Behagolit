@@ -6,7 +6,7 @@ play:None ! Input, Output board:List[String] _ player:String =
     board show
     printLine (player ++ ", your move:")
     cell = readLine
-    | board isFree cell -> board replaceAt (strToInt cell - 1) player |> next
+    | board isFree cell -> board replaceAt (cell strToInt - 1) player |> next
     | else -> printLine "That's not possible." ; board play player
     next:None ! Input, Output newBoard:List[String] =
         | newBoard wins player -> newBoard show ; printLine (player ++ " wins!")

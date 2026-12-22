@@ -122,7 +122,7 @@ inc | true -> 1 | else -> 2  =>  error: line 1, column 5: Unexpected `|`. A guar
 
 # Steps that name a value: `name = value`. The steps after it can use the name.
 x = numbers sum ; x * x  =>  (x = (sum numbers) ; (* x x))
-x = 1 ; y = x + 1 ; printLine (intToStr y)  =>  (x = 1 ; (y = (+ x 1) ; (printLine (intToStr y))))
+x = 1 ; y = x + 1 ; printLine (y intToStr)  =>  (x = 1 ; (y = (+ x 1) ; (printLine (intToStr y))))
 x = 1  =>  error: line 1, column 1: `x = ...` is the last step, so nothing uses `x`.
 X = 1 ; X  =>  error: line 1, column 1: Names of steps start with a lowercase letter: `X`.
 

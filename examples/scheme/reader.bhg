@@ -19,7 +19,7 @@ parse:Parsed tokens:List[String] _ =
         | t == "(" -> rest items []
         | t == ")" -> Parsed (Error "unexpected )") rest
         | t == "'" -> rest parse quoted
-        | t characters all isDigit -> Parsed (Num (strToInt t)) rest
+        | t characters all isDigit -> Parsed (Num (t strToInt)) rest
         | else -> Parsed (Sym t) rest
     | else -> Parsed (Error "unexpected end") []
 

@@ -9,7 +9,7 @@ main:None ! Input, Output =
     counted
     sortBy (\c -> 0 - c Count.times)
     take 5
-    forEach \c -> c Count.word ++ ": " ++ intToStr (c Count.times) |> printLine
+    forEach \c -> c Count.word ++ ": " ++ c Count.times intToStr |> printLine
 
 counted:List[Count] words:List[String] _ = words fold add Empty
 

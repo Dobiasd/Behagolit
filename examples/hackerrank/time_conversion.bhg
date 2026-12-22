@@ -10,4 +10,4 @@ converted:String time:String _ =
     newHours twoDigits ++ rest
     chars:List[String] = time characters
 
-twoDigits:String n:Integer _ = | n < 10 -> "0" ++ intToStr n | else -> intToStr n
+twoDigits:String n:Integer _ = | n < 10 -> "0" ++ n intToStr | else -> n intToStr

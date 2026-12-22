@@ -140,8 +140,8 @@ def built_ins() -> Dict[str, Definition]:
         function("printLine", [STRING], NONE, print_line, effects=OUTPUT),
         constant("readLine", STRING, read_line, INPUT),
         constant("readLines", TypeName("List", (STRING,)), read_lines, INPUT),
-        function("strToInt", [STRING], INTEGER, str_to_int),
-        function("intToStr", [INTEGER], STRING, lambda n: str(as_int(n))),
+        function("strToInt", [STRING], INTEGER, str_to_int, postfix=True),
+        function("intToStr", [INTEGER], STRING, lambda n: str(as_int(n)), postfix=True),
         # Any value as it would be written in a program: `[1, 2] show` is "[1, 2]", `"a" show` is "\"a\"".
         function("show", [A], STRING, show, postfix=True),
         function("characters", [STRING], TypeName("List", (STRING,)), lambda s: to_list(list(as_str(s))),

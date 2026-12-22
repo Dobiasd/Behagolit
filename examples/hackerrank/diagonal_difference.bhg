@@ -2,7 +2,7 @@
 # The first line is the size n, then come n lines with n numbers each.
 
 main:None ! Input, Output =
-    n = readLine |> strToInt
+    n = readLine strToInt
     rows = readLines map \line -> line split " " map strToInt
     primary = 0 upTo (n - 1) map (\i -> rows at i at i) sum
     secondary = 0 upTo (n - 1) map (\i -> rows at i at (n - 1 - i)) sum

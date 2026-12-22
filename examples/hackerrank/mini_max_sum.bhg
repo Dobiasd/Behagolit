@@ -5,4 +5,4 @@ main:None ! Input, Output =
     total = numbers sum
     smallest = total - numbers maximum
     largest = total - numbers minimum
-    intToStr smallest ++ " " ++ intToStr largest |> printLine
+    smallest intToStr ++ " " ++ largest intToStr |> printLine

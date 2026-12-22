@@ -172,7 +172,7 @@ An expression is read from left to right:
         board show
         printLine (player ++ ", your move:")
         cell = readLine
-        | board isFree cell -> board replaceAt (strToInt cell - 1) player |> next
+        | board isFree cell -> board replaceAt (cell strToInt - 1) player |> next
         | else -> printLine "That's not possible." ; board play player
     ```
 
@@ -200,7 +200,7 @@ A whole body with steps:
 ```
 main:None ! Input, Output =
     printLine "Squares:"
-    numbers forEach \x -> printLine (intToStr (x * x))
+    numbers forEach \x -> x * x |> intToStr |> printLine
     printLine "Their sum:"
     numbers
     map square
@@ -371,9 +371,9 @@ The [tiny Scheme](examples/scheme/main.bhg) and the [HackerRank tasks](examples/
 - Postfix names bind tighter than operators, which is easy to forget: `primary - secondary abs` is
   `primary - (secondary abs)`. The program printed `-15` instead of `15`, without an error. (This is the price of
   rule 3; it stays.)
-- The conversions `strToInt` and `intToStr` are prefix, but are mostly used at the end of a pipeline:
-  `readLine |> strToInt`. Making them postfix would fit the "subject first" convention, but break `intToStr (x * x)`
-  style code; for now, `|>` does it.
+- The conversions `strToInt` and `intToStr` were prefix, but were mostly used at the end of a pipeline:
+  `readLine |> strToInt`. They are postfix now, like `show` and `characters` (a function of one main value is
+  postfix): `readLine strToInt`. The price is parentheses around an argument with an operator: `(x * x) intToStr`.
 - Patterns were flat: `| expr is Lst [Sym "define", Sym name, value]` needed nested guards over several lines.
   That's why patterns can be nested now (rule 12).
 - No program needed interfaces (type classes): `==`, `<` and `show` work for every type, and what differs per type

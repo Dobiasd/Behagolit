@@ -9,4 +9,4 @@ fizzBuzz:String n:Integer =
     | n divisibleBy 15 -> "FizzBuzz"
     | n divisibleBy 3 -> "Fizz"
     | n divisibleBy 5 -> "Buzz"
-    | else -> intToStr n
+    | else -> n intToStr

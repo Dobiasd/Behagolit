@@ -6,6 +6,6 @@ fibonacciPairs:Integer n:Integer = ifElse (n < 2) n (half + half)
     half:Integer = fibonacciPairs (n - 1)
 
 main:None ! Output =
-    printLine (intToStr (factorial 20))
-    printLine (intToStr (1 upTo 10000 sum))
-    printLine (intToStr (fibonacciPairs 60))
+    printLine (factorial 20 intToStr)
+    printLine (1 upTo 10000 sum intToStr)
+    printLine (fibonacciPairs 60 intToStr)

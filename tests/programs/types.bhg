@@ -8,7 +8,7 @@ area:Integer shape:Shape _ = shape Shape.match (\center r -> 3 * r * r) (\corner
 
 describe:String shape:Shape _ = shape Shape.match (\c r -> "circle at " ++ (c showPoint)) (\c w h -> "rectangle at " ++ (c showPoint)) "dot"
 
-showPoint:String p:Point _ = "(" ++ intToStr (p Point.x) ++ ", " ++ intToStr (p Point.y) ++ ")"
+showPoint:String p:Point _ = "(" ++ p Point.x intToStr ++ ", " ++ p Point.y intToStr ++ ")"
 
 safeHead:Maybe[a] xs:List[a] _ = xs List.match Nothing \x rest -> Just x
 

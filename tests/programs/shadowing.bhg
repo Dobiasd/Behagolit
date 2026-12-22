@@ -3,5 +3,5 @@
 sum:Integer xs:List[Integer] _ = 42
 
 main:None ! Output =
-    printLine (intToStr (1 upTo 3 sum))
-    printLine (intToStr (1 upTo 3 length))
+    printLine (1 upTo 3 sum intToStr)
+    printLine (1 upTo 3 length intToStr)

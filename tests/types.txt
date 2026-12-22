@@ -5,7 +5,7 @@ square:Integer x:Integer = x * x
 squared:Integer x:Integer _ = x * x
 adder:(Integer -> Integer) x:Integer = \y -> x + y
 numbers:List[Integer] = 1 upTo 3
-shout:Integer ! Output x:Integer = printLine (intToStr x) ; x
+shout:Integer ! Output x:Integer = printLine (x intToStr) ; x
 Shape := Circle radius:Integer | Rectangle width:Integer height:Integer
 Point := Point x:Integer y:Integer
 Maybe[a] := Nothing | Just value:a
@@ -17,7 +17,7 @@ numbers map square  =>  List[Integer]
 numbers map squared sum  =>  Integer
 numbers map intToStr joinedWith ", "  =>  String
 numbers map (\x -> x * 2)  =>  List[Integer]
-numbers map \x -> intToStr x  =>  List[String]
+numbers map \x -> x intToStr  =>  List[String]
 numbers fold (flip prepend) Empty  =>  List[Integer]
 Empty  =>  List[?]
 

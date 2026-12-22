@@ -1,4 +1,4 @@
 # The names of a module's imports are not visible.
 import geometry
 
-main:None ! Output = printLine (intToStr (2 circleArea))
+main:None ! Output = printLine (2 circleArea intToStr)

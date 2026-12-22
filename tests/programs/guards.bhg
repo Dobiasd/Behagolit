@@ -36,7 +36,7 @@ main:None ! Input, Output =
     |> strToInt
     | count > 2 -> printLine "many"
     | else -> printLine "few"
-    printLine (intToStr (1 combine (+) 3))
+    printLine ((1 combine (+) 3) intToStr)
     # Assertions: a step of type None without effects is allowed, because it can fail.
     | count < 0 -> fail "negative"
     | else -> none
@@ -46,7 +46,7 @@ main:None ! Input, Output =
     small = (| count < 3 -> true | else -> false)
     | small -> printLine "small"
     | else -> printLine "not small"
-    x = 1 ; y = x + 1 ; printLine (intToStr (x + y))
+    x = 1 ; y = x + 1 ; printLine ((x + y) intToStr)
     # The value of a step is evaluated once, where the step is.
     line = readLine
     printLine (line ++ line)

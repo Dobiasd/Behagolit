@@ -75,7 +75,7 @@ contains:Boolean xs:List[a] _ x:a = xs any (== x)
 # The element at position `i` (starting at 0).
 at:a xs:List[a] _ i:Integer =
     | xs drop i is Node x rest -> x
-    | else -> fail ("`at`: There is no element at " ++ intToStr i ++ ".")
+    | else -> fail ("`at`: There is no element at " ++ i intToStr ++ ".")
 
 # `xs` with the element at position `i` replaced by `x`.
 replaceAt:List[a] xs:List[a] _ i:Integer x:a = xs take i append (Node x (xs drop (i + 1)))

@@ -14,7 +14,7 @@ describe:String s:Shape _ =
         "a " ++ size ++ " circle"
     | else ->
         a = s area
-        "something with the area " ++ intToStr a
+        "something with the area " ++ a intToStr
 
 # The end of a line in a block ends a lambda on it.
 plusTwo:Integer x:Integer =
@@ -27,14 +27,14 @@ plusTwo:Integer x:Integer =
 nested:None ! Output flag:Boolean =
     | flag ->
         [1, 2] forEach \x ->
-            printLine ("item " ++ intToStr x)
+            printLine ("item " ++ x intToStr)
         xs = [10,
             20]
         xs sum |> intToStr |> printLine
     | else -> none
 
 main:None ! Output =
-    printLine (intToStr (plusTwo 5))
+    printLine (plusTwo 5 intToStr)
     nested true
     [Circle 1, Circle 3, Rectangle 2 5, Dot] forEach \s ->
         s describe

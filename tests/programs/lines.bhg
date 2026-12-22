@@ -15,7 +15,7 @@ sumOfSquares:(List[Integer] _ -> Integer) =
 
 main:None ! Output =
     greet "Ada"
-    1 upTo 2 forEach \x -> printLine (intToStr x)
+    1 upTo 2 forEach \x -> printLine (x intToStr)
     printLine "done"
     1 upTo 4
     map (* 2)
@@ -25,10 +25,10 @@ main:None ! Output =
     |> intToStr
     |> printLine
     1 upTo 3 sumOfSquares |> intToStr |> printLine
-    Rectangle 2 3 Shape.match (\r -> "circle") (\w h -> intToStr (w * h)) |> printLine
+    Rectangle 2 3 Shape.match (\r -> "circle") (\w h -> (w * h) intToStr) |> printLine
     printLine (Blue Color.match "red" "green" "blue")
-    printLine (intToStr nine)
-    printLine (intToStr seven)
+    printLine (nine intToStr)
+    printLine (seven intToStr)
     squares map intToStr joinedWith ", " |> printLine
     greet:None ! Output name:String = "Hello, " ++ name |> printLine
 
