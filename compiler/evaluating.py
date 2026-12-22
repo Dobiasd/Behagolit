@@ -108,8 +108,14 @@ def evaluate(exp: Expression, env: Environment) -> Value:
             locate(e, exp, env)
             raise
     if isinstance(exp, Call):
+        # (Not a function of its own: deep recursion in a program needs as few Python frames as possible.)
         try:
-            return evaluate_call(exp, env)
+            function = evaluate(exp.function, env)
+            if isinstance(function, Primitive) and function.lazy and len(exp.args) >= function.arity:
+                lazy_args, rest = exp.args[:function.arity], exp.args[function.arity:]
+                result = function.impl(*[(lambda a=a: evaluate(a, env)) for a in lazy_args])
+                return apply(result, [evaluate(a, env) for a in rest])
+            return apply(function, [evaluate(a, env) for a in exp.args])
         except BehagolitError as e:
             locate(e, exp.function, env)
             raise
@@ -135,11 +141,3 @@ def locate(error: BehagolitError, exp: Expression, env: Environment) -> None:
         error.line, error.column = exp.position
         error.definition = env.definition
 
-
-def evaluate_call(exp: Call, env: Environment) -> Value:
-    function = evaluate(exp.function, env)
-    if isinstance(function, Primitive) and function.lazy and len(exp.args) >= function.arity:
-        lazy_args, rest = exp.args[:function.arity], exp.args[function.arity:]
-        result = function.impl(*[(lambda a=a: evaluate(a, env)) for a in lazy_args])
-        return apply(result, [evaluate(a, env) for a in rest])
-    return apply(function, [evaluate(a, env) for a in exp.args])

@@ -171,6 +171,22 @@ WORDS: Dict[str, Callable[..., Token]] = {
 }
 
 
+ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
+
+
+def unescape(text: str, line: int, column: int) -> str:
+    """`\\n`, `\\t`, `\\\\` and `\\"` in a string literal."""
+    def replace(match: re.Match[str]) -> str:
+        escaped = match.group(1)
+        if escaped not in ESCAPES:
+            known = ", ".join(f"`\\{e}`" for e in ESCAPES)
+            raise ParseException(f"Unknown escape sequence `\\{escaped}` in a string. Known ones: {known}.", line,
+                                 column=column)
+        return ESCAPES[escaped]
+
+    return re.sub(r"\\(.)", replace, text)
+
+
 def lex_line(text: str, line: int) -> List[Token]:
     tokens: List[Token] = []
     pos = 0
@@ -182,7 +198,7 @@ def lex_line(text: str, line: int) -> List[Token]:
         pos = match.end()
         kind, lexeme = match.lastgroup, match.group()
         if kind == "string":
-            tokens.append(StringConstant(lexeme[1:-1].encode().decode("unicode_escape"), **position))
+            tokens.append(StringConstant(unescape(lexeme[1:-1], line, position["column"]), **position))
         elif kind == "integer":
             tokens.append(IntegerConstant(int(lexeme), **position))
         elif kind == "word":

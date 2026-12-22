@@ -26,5 +26,16 @@ bad
 line = readLine
 some input
 line ++ "!"
+# Lambdas and guards as kept values, and keeping a name again.
+inc = \x -> x + 1
+inc = \x -> x + 2
+inc 1
+s = | 1 < 2 -> "a" | else -> "b"
+# A prefix function applied to a list is an expression, not a type definition.
+const [1] 2
+ys = [1,
+    2]
+
+ys
 :q
 not read anymore

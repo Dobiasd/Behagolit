@@ -321,7 +321,8 @@ What was missing, and was added:
 What was still awkward then:
 
 - You have to know the shape of each name to read or write a line. The typical mistakes were `c isWord` for a
-  prefix `isWord`, and `show [1, 2] takeWhile (< 3)`, where the prefix `show` takes only `[1, 2]`. The error messages
+  prefix `isWord`, and `show [1, 2] takeWhile (< 3)`, where a prefix `show` (a function of the program, not the
+  built-in postfix one) takes only `[1, 2]`. The error messages
   catch both, but the cost is real. Making "subject-first" functions (like `show`, `isWord`) infix or postfix
   helps, and is a convention worth following.
 - A named infix function binds tighter than anything, and takes its right arguments as atoms:

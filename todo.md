@@ -3,7 +3,6 @@
 - xor
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - type aliases?
-- automatic toString for every custom type?
 - traits/interfaces
 - enforce elm architecture?
 - stack based programming vergleichen (joy und cat)
@@ -49,7 +48,6 @@
   T, N> -> T -> vec<T, N+1>, braucht borroring rules wie in Rust, damit der übergebene vektor nicht kopiert werden muss,
   sondern der speicherbereich wiederverwendet werden kann. Andere dürften den input param der funktion danach dann nicht
   mehr nutzen.
-- REPL
 - lib function um tuples and high-arity functions zu übergeben
 - physic types (meter, sekunde usw.) wie in F# definierbar (opaque typedef), für calculation type safety. Wenn man dann
   dividiert oder so, ergibt das automatisch einen neuen type. Newton kann man dann auf kg*m/s^2 aliasen usw. x : Miles =

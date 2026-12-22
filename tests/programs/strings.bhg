@@ -1,0 +1,4 @@
+# Escape sequences and non-ASCII characters in strings.
+main:None ! Output =
+    printLine "ä \"q\" \\ \tx"
+    "ü" show |> printLine

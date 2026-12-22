@@ -270,3 +270,7 @@ check:Integer n:Integer =
     | else -> n
 main:None ! Output = check (0 - 1) |> intToStr |> printLine
 --> error: line 2, column 20, in `check`: `at`: There is no element at 3.
+
+### an unknown escape sequence in a string
+main:None ! Output = printLine "a\qb"
+--> error: line 1, column 32: Unknown escape sequence `\q` in a string. Known ones: `\n`, `\t`, `\\`, `\"`.

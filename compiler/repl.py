@@ -8,12 +8,13 @@ from typing import Callable, Dict, Iterator, List, Optional, TextIO, Tuple
 
 from . import built_ins
 from .checking import Entry, Environment as TypeEnvironment, infer_expression
-from .errors import BehagolitError
+from .errors import BehagolitError, ParseException
 from .evaluating import Environment, evaluate
-from .lexing import lex, Name, Colon, ColonEqual, LeftBracket, Assignment, LineEnd
-from .parsing import Scope, parse_expression
+from .lexing import lex, Token, Name, Colon, ColonEqual, LeftBracket, RightBracket, Assignment, LineEnd, ScopeOpen, \
+    ScopeClose
+from .parsing import Scope, ExpressionParser, check_parameter_name
 from .running import Program, load_program, environment, with_big_stack
-from .syntax import Expression, Let, VALUE, describe, type_to_str, effects_to_str
+from .syntax import Expression, VALUE, describe, type_to_str, effects_to_str
 from .values import Value, show
 
 HELP = """\
@@ -32,24 +33,36 @@ CONTINUATION_ENDINGS = ("=", ":=", "(", "[", ",", "->")
 
 
 def chunks(source: str) -> List[str]:
-    """The top-level definitions of a source, each with its indented lines."""
+    """The top-level definitions of a source, each with its indented lines. Blank lines and comments stay with the
+    definition before them (or the first one), so that the chunks together are the source, with the same lines."""
     result: List[List[str]] = []
+    pending: List[str] = []
     for line in source.split("\n"):
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if line[0] == " " and result:
-            result[-1].append(line)
+        if not stripped or stripped.startswith("#") or (line[0] == " " and result):
+            (result[-1] if result else pending).append(line)
         else:
-            result.append([line])
+            result.append(pending + [line])
+            pending = []
     return ["\n".join(lines) for lines in result]
 
 
+def layout_free(tokens: List[Token]) -> List[Token]:
+    """An expression typed over several lines is one expression."""
+    return [t for t in tokens if not isinstance(t, (LineEnd, ScopeOpen, ScopeClose))]
+
+
 def defined_name(chunk: str) -> Optional[str]:
-    """The name a definition defines, if the text is one."""
-    tokens = [t for t in lex(chunk) if not isinstance(t, LineEnd)]
-    if len(tokens) >= 2 and isinstance(tokens[0], Name) and isinstance(tokens[1], (Colon, ColonEqual, LeftBracket)):
+    """The name a definition defines, if the text is one: `name:...` or `Type := ...` or `Type[a] := ...`."""
+    tokens = layout_free(lex(chunk))
+    if len(tokens) < 2 or not isinstance(tokens[0], Name):
+        return None
+    if isinstance(tokens[1], (Colon, ColonEqual)):
         return tokens[0].value
+    if isinstance(tokens[1], LeftBracket):
+        closing = next((i for i, t in enumerate(tokens) if isinstance(t, RightBracket)), None)
+        if closing is not None and closing + 1 < len(tokens) and isinstance(tokens[closing + 1], ColonEqual):
+            return tokens[0].value
     return None
 
 
@@ -84,7 +97,13 @@ class Session:
         self.values.pop(name, None)
 
     def parse(self, text: str) -> Expression:
-        return parse_expression(text, Scope({name: VALUE for name in self.values}, self.program.scope))
+        return self.parse_tokens(layout_free(lex(text)), text)
+
+    def parse_tokens(self, tokens: List[Token], text: str) -> Expression:
+        parser = ExpressionParser(tokens, text.split("\n"))
+        expression = parser.full_expression(Scope({name: VALUE for name in self.values}, self.program.scope))
+        parser.finish()
+        return expression
 
     def infer(self, exp: Expression) -> Tuple[Entry, frozenset[str]]:
         env = TypeEnvironment({name: entry for name, (_, entry) in self.values.items()}, self.program.type_env)
@@ -112,15 +131,18 @@ class Session:
         if name is not None:
             self.define(text, name)
             return f"defined `{name}`"
-        tokens = lex(stripped)
+        tokens = layout_free(lex(stripped))
         if len(tokens) >= 2 and isinstance(tokens[0], Name) and isinstance(tokens[1], Assignment):
-            # `name = expression ; name` is parsed, so the positions in error messages are right.
-            binding = self.parse(f"{stripped} ; {tokens[0].value}")
-            assert isinstance(binding, Let)
-            entry, effects = self.infer(binding.value)
-            value = self.evaluate(binding.value)
-            self.values[binding.name] = (value, entry)
-            return f"{binding.name} = {show(value)} : {type_to_str(entry.type)}"
+            name_token = tokens[0]
+            check_parameter_name(name_token.value, lambda message: ParseException(
+                message, position=(name_token.line, name_token.column)), kind="Names of values")
+            if len(tokens) == 2:
+                raise BehagolitError(f"Expected a value for `{name_token.value}` after `=`.")
+            value_expression = self.parse_tokens(tokens[2:], stripped)
+            entry, effects = self.infer(value_expression)
+            value = self.evaluate(value_expression)
+            self.values[name_token.value] = (value, entry)
+            return f"{name_token.value} = {show(value)} : {type_to_str(entry.type)}"
         exp = self.parse(stripped)
         entry, effects = self.infer(exp)
         value = self.evaluate(exp)
@@ -161,21 +183,22 @@ def repl(stdin: TextIO, stdout: TextIO, source: str = "", interactive: bool = Fa
     built_ins.io = built_ins.IO(stdin, stdout)
     try:
         session = Session(source)
+        if interactive:
+            stdout.write("Behagolit. Type :h for help.\n")
+        for text in inputs(read):
+            if text.strip() in (":q", ":quit"):
+                break
+            try:
+                answer = session.handle(text)
+            except BehagolitError as e:
+                answer = f"error: {e}"
+            if answer:
+                stdout.write(answer + "\n")
+            stdout.flush()
     except BehagolitError as e:
         stdout.write(f"error: {e}\n")
-        return
-    if interactive:
-        stdout.write("Behagolit. Type :h for help.\n")
-    for text in inputs(read):
-        if text.strip() in (":q", ":quit"):
-            break
-        try:
-            answer = session.handle(text)
-        except BehagolitError as e:
-            answer = f"error: {e}"
-        if answer:
-            stdout.write(answer + "\n")
-        stdout.flush()
+    finally:
+        built_ins.io = built_ins.IO(sys.stdin, sys.stdout)
 
 
 def main(path: Optional[str]) -> None:

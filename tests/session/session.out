@@ -20,3 +20,10 @@ error: line 1, column 1: Unknown name `bad`.
 Unknown command `:x`. Type :h for help.
 line = "some input" : String
 "some input!" : String
+inc = <function> : (Integer -> Integer)
+inc = <function> : (Integer -> Integer)
+3 : Integer
+s = "a" : String
+[1] : List[Integer]
+ys = [1, 2] : List[Integer]
+[1, 2] : List[Integer]
