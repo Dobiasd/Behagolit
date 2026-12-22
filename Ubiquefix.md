@@ -356,3 +356,24 @@ What changed after that (so only the first of these points, and the atoms after 
 - The type errors for the two typical shape mistakes explain them: `"a" isWord` says that `isWord` takes no argument
   from its left, and `show [1, 2] takeWhile (< 3)` says that `show [1, 2]` is the left argument of `takeWhile`.
 - The calculator shows `error` for a division by zero, instead of stopping.
+
+### Second round: a Scheme interpreter and HackerRank tasks
+
+The [tiny Scheme](examples/scheme/main.bhg) and the [HackerRank tasks](examples/hackerrank) found these:
+
+- `T.match` needs a branch for every option. In the interpreter, most functions care about one option of a type with
+  six (`| v is Num n -> n | else -> 0`), so the other five branches were noise. That's why patterns (rule 12) were
+  added.
+- A case of a guard often needs a step or two before its value. That's why blocks (rule 13) were added.
+- The interpreter was split into [modules](README.md#modules) (values, reader, evaluator).
+- Postfix names bind tighter than operators, which is easy to forget: `primary - secondary abs` is
+  `primary - (secondary abs)`. The program printed `-15` instead of `15`, without an error. (This is the price of
+  rule 3; it stays.)
+- The conversions `strToInt` and `intToStr` are prefix, but are mostly used at the end of a pipeline:
+  `readLine |> strToInt`. Making them postfix would fit the "subject first" convention, but break `intToStr (x * x)`
+  style code; for now, `|>` does it.
+- Patterns are flat: `| expr is Lst [Sym "define", Sym name, value]` would have been nice, but needs nested patterns.
+  Nested guards do it, with more lines.
+- No program needed interfaces (type classes): `==`, `<` and `show` work for every type, and what differs per type
+  was passed in as a function.
+

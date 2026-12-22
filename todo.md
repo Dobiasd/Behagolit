@@ -3,6 +3,7 @@
 Things that fit the language as it is now.
 
 - xor
+- nested patterns, like `| e is Lst [Sym "define", Sym name, value] -> ...`?
 - describe grammar is not context free https://en.wikipedia.org/wiki/Off-side_rule
 - type aliases?
 - traits/interfaces? (Not yet: `==`, `<` and `show` work for every type, which covered what the example programs
@@ -15,7 +16,7 @@ Things that fit the language as it is now.
 - online playground bauen
 - integer literals mit separator schreiben können: 1_234_562
 - applications to implement for testing the language
-    - hackerrank stuff
+    - hackerrank stuff (a few in examples/hackerrank)
     - tic tac toe (terminal+keyboard done, see examples/tic_tac_toe.bhg; ui+mouse open)
     - tetris
     - task-list ui
@@ -23,7 +24,7 @@ Things that fit the language as it is now.
     - drawing application
     - database
     - calculator (done, see examples/calculator.bhg)
-    - scheme interpreter
+    - scheme interpreter (done, see examples/scheme)
     - webserver
     - ml library
     - chat client
